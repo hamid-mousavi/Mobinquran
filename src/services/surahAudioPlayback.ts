@@ -92,7 +92,25 @@ export function ownsSurahBlobUrl(url: string): boolean {
 export function releaseSurahBlobUrl(url: string): void {
   if (!ownsSurahBlobUrl(url)) return;
   lastFullFile = null;
+  lastOfflineBlob = null;
   URL.revokeObjectURL(url);
+}
+
+/**
+ * آخرین فایل کامل سوره‌ای که از کش آفلاین خوانده شده است. نگه‌داشتن آن باعث می‌شود در آیه‌های بعدی همان سوره،
+ * فایل بزرگ دوباره از Cache Storage به حافظه کپی نشود (تعویض آیه بدون مکث).
+ */
+let lastOfflineBlob: { key: string; blob: Blob; sourceIndex: number } | null = null;
+
+async function getOfflineSurahBlob(
+  reciterId: ReciterId,
+  surahId: number
+): Promise<{ blob: Blob; sourceIndex: number } | null> {
+  const key = `${reciterId}:${surahId}`;
+  if (lastOfflineBlob?.key === key) return lastOfflineBlob;
+  const cached = await getCachedSurahAudio(reciterId, surahId);
+  lastOfflineBlob = cached ? { key, blob: cached.blob, sourceIndex: cached.sourceIndex } : null;
+  return cached;
 }
 
 /** نتیجهٔ بررسی فایل برای هر آدرس در طول نشست (فقط نتایج موفق ذخیره می‌شوند) */
@@ -185,7 +203,80 @@ async function fetchWholeFile(url: string, expectedSize: number, signal?: AbortS
   return new Blob(chunks as BlobPart[], { type: 'audio/mpeg' });
 }
 
+/**
+ * تکه‌های از پیش دریافت‌شده (حالت برش بایتی آنلاین) تا تعویض آیه بدون مکث شبکه انجام شود.
+ * کلید: قاری، سوره، آیه، منبع، مسیر مؤثر (مستقیم/پروکسی) و حالت seek.
+ */
+const prefetchedPlans = new Map<string, SurahPlaybackPlan>();
+const pendingPrefetches = new Map<string, Promise<void>>();
+const MAX_PREFETCHED_PLANS = 3;
+
+/** ابتدای فایل (۱۶ کیلوبایت) برای تشخیص هدر MP3؛ در طول نشست نگه داشته می‌شود تا برای هر آیه دوباره دریافت نشود */
+const headerProbes = new Map<string, { bytes: Uint8Array; totalSize: number | null }>();
+
+function planKey(request: SurahPlaybackRequest): string {
+  const viaProxy = request.route ? request.route === 'proxy' : shouldUseProxy(request.source.host);
+  return [
+    request.reciterId,
+    request.surahId,
+    request.verseNumber,
+    request.sourceIndex,
+    viaProxy ? 'proxy' : 'direct',
+    request.preferSeek ? 'seek' : 'auto',
+  ].join('|');
+}
+
+function takePrefetched(key: string): SurahPlaybackPlan | null {
+  const plan = prefetchedPlans.get(key);
+  if (!plan) return null;
+  prefetchedPlans.delete(key);
+  return plan;
+}
+
+function trimPrefetchedPlans(): void {
+  while (prefetchedPlans.size > MAX_PREFETCHED_PLANS) {
+    const oldestKey = prefetchedPlans.keys().next().value;
+    if (oldestKey === undefined) break;
+    const plan = prefetchedPlans.get(oldestKey);
+    prefetchedPlans.delete(oldestKey);
+    if (plan?.blobUrl && !ownsSurahBlobUrl(plan.blobUrl)) URL.revokeObjectURL(plan.blobUrl);
+  }
+}
+
+/**
+ * پیش‌دریافت برنامهٔ پخش آیه (بدون مصرف آن): پلیر پس از شروع پخش آیهٔ جاری، آیهٔ بعدی را در پس‌زمینه آماده می‌کند
+ * تا هنگام رسیدن به مرز آیه، تکهٔ بعدی بدون انتظار شبکه در دسترس باشد. فقط برنامه‌های «برش بایتی» نگه داشته می‌شوند.
+ */
+export function prefetchSurahPlayback(request: SurahPlaybackRequest): void {
+  const key = planKey(request);
+  if (prefetchedPlans.has(key) || pendingPrefetches.has(key)) return;
+  const pending = buildPlan(request)
+    .then(({ plan }) => {
+      if (plan?.mode === 'slice' && plan.blobUrl) {
+        prefetchedPlans.set(key, plan);
+        trimPrefetchedPlans();
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      pendingPrefetches.delete(key);
+    });
+  pendingPrefetches.set(key, pending);
+}
+
 export async function planSurahPlayback(
+  request: SurahPlaybackRequest
+): Promise<{ plan: SurahPlaybackPlan | null; failure: SurahPlaybackFailure | null }> {
+  const key = planKey(request);
+  // اگر پیش‌دریافت این آیه هنوز در جریان است، به‌جای درخواست تکراری منتظر آن می‌مانیم
+  const pending = pendingPrefetches.get(key);
+  if (pending) await pending;
+  const prefetched = takePrefetched(key);
+  if (prefetched) return { plan: prefetched, failure: null };
+  return buildPlan(request);
+}
+
+async function buildPlan(
   request: SurahPlaybackRequest
 ): Promise<{ plan: SurahPlaybackPlan | null; failure: SurahPlaybackFailure | null }> {
   const { reciterId, source, sourceIndex, surahId, verseNumber, route, letterCount, preferSeek, signal } = request;
@@ -208,7 +299,7 @@ export async function planSurahPlayback(
   };
 
   // ۱. فایل کامل سوره در کش آفلاین
-  const cached = await getCachedSurahAudio(reciterId, surahId);
+  const cached = await getOfflineSurahBlob(reciterId, surahId);
   if (cached && (!segment.size || cached.blob.size === segment.size)) {
     if (vbr) {
       try {
@@ -242,7 +333,13 @@ export async function planSurahPlayback(
 
   if (vbr) {
     try {
-      const head = await fetchByteRange(url, 0, PROBE_BYTES, signal);
+      let head = headerProbes.get(url);
+      if (!head) {
+        const fetched = await fetchByteRange(url, 0, PROBE_BYTES, signal);
+        // فقط نتیجهٔ موفق ذخیره می‌شود تا در صورت خطای موقت شبکه، درخواست بعدی دوباره امتحان شود
+        if (fetched) headerProbes.set(url, fetched);
+        head = fetched ?? undefined;
+      }
       if (head?.totalSize && segment.size && head.totalSize !== segment.size) {
         return { plan: null, failure: 'size-mismatch' };
       }

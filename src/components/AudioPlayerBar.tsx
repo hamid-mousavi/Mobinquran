@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Play,
   Pause,
@@ -61,9 +61,16 @@ import {
   type ActiveWordRange,
   type WordTimingSegment,
 } from '../services/recitationWordTimings';
-import { isSurahLevelSource } from '../services/surahAudio';
+import {
+  isSurahLevelSource,
+  loadSurahSegments,
+  findVerseAtTime,
+  getSurahDurationMs,
+  type SurahSegmentData,
+} from '../services/surahAudio';
 import {
   planSurahPlayback,
+  prefetchSurahPlayback,
   ownsSurahBlobUrl,
   releaseSurahBlobUrl,
   type SurahPlaybackFailure,
@@ -303,6 +310,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
   const [wordTimingSegments, setWordTimingSegments] = useState<WordTimingSegment[] | null>(null);
+  // منبع «فایل کامل سوره»: نقاط برش سورهٔ جاری و بازهٔ آیهٔ در حال پخش (برای نوار پیشرفت کل سوره)
+  const [surahSegment, setSurahSegment] = useState<SurahSegmentData | null>(null);
+  const [ayahSpan, setAyahSpan] = useState<{ startMs: number; endMs: number | null } | null>(null);
 
   // مودال‌ها و کشوهای دسته‌بندی‌شده
   const [showReciterModal, setShowReciterModal] = useState(false);
@@ -361,11 +371,55 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   } | null>(null);
   const ayahBoundaryDoneRef = useRef('');
   const preferSeekRef = useRef(false);
-  const handleAudioEndedRef = useRef<() => void>(() => {});
+  const finishAyahRef = useRef<
+    (audio: HTMLAudioElement, span: NonNullable<typeof surahPlaybackRef.current>) => void
+  >(() => {});
+  // شمارهٔ آیه‌ای که پخش پیوسته (بدون توقف) از آیهٔ قبلی به آن رسیده است؛ در این حالت نباید به ابتدای آیه seek شود
+  const continuousAdvanceVerseRef = useRef<number | null>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  // نقاط برش سورهٔ جاری برای قاریانی که منبعشان «فایل کامل سوره» است (نوار پیشرفت کل سوره و تبدیل کلیک به آیه)
+  useEffect(() => {
+    let isCancelled = false;
+    if (!isSurahLevelSource(getSourcesForReciter(selectedReciterId)[0])) {
+      setSurahSegment(null);
+      return;
+    }
+    loadSurahSegments(selectedReciterId, currentSurah.id).then((segment) => {
+      if (!isCancelled) setSurahSegment(segment);
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedReciterId, currentSurah.id]);
+
+  /** طول کل سوره (میلی‌ثانیه) برای نوار پیشرفت؛ صفر یعنی داده‌ای در دسترس نیست */
+  const surahTotalMs = useMemo(() => {
+    if (!surahSegment) return 0;
+    const known = getSurahDurationMs(surahSegment);
+    if (known !== null) return known;
+    // انتهای سوره نقطهٔ برش ندارد (سورهٔ شمس): کمی فراتر از آخرین نقطهٔ معلوم تخمین زده می‌شود
+    const cuts = surahSegment.cuts;
+    for (let i = cuts.length - 1; i >= 0; i--) {
+      if (cuts[i] !== null) return Math.round((cuts[i] as number) * 1.05);
+    }
+    return 0;
+  }, [surahSegment]);
+  const surahEndIsEstimated = surahSegment !== null && getSurahDurationMs(surahSegment) === null;
+
+  /** طول کل سوره با احتساب طول واقعی فایل، وقتی انتهای سوره نقطهٔ برش ندارد */
+  const getSurahTotalMs = (): number => {
+    if (!surahEndIsEstimated) return surahTotalMs;
+    const audio = audioRef.current;
+    const span = surahPlaybackRef.current;
+    if (audio && span && span.mode === 'seek' && Number.isFinite(audio.duration) && audio.duration > 0) {
+      return Math.max(surahTotalMs, span.offsetMs + audio.duration * 1000);
+    }
+    return surahTotalMs;
+  };
 
   useEffect(() => {
     lastActiveWordKeyRef.current = '';
@@ -429,6 +483,16 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const currentReciter = RECITERS.find((r) => r.id === selectedReciterId) || RECITERS[0];
   const currentPlayingVerseNumber = activeVerseNumber || (verses.length > 0 ? verses[0].verseNumber : 1);
   const currentSources = getSourcesForReciter(selectedReciterId);
+
+  /** تعداد حروف آیه (برای تخمین مرز آیاتی که نقطهٔ برش ندارند) */
+  const getLetterCount = (verseNumber: number): number => {
+    const verse = verses.find((v) => v.verseNumber === verseNumber);
+    if (!verse) return 1;
+    const letters = verse.textArabic
+      .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, '')
+      .replace(/\s+/gu, '').length;
+    return Math.max(1, letters);
+  };
   const currentAudioSource = currentSources[Math.min(sourceIndex, currentSources.length - 1)];
 
   useEffect(() => {
@@ -542,7 +606,8 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
     // پیام «در حال امتحان مسیر جایگزین» را پاک نکن؛ فقط خطاهای قبلی پاک شوند
     if (!forcedRoute) setPlaybackError(null);
-    setIsLoadingAudio(true);
+    // در پخش پیوسته (رسیدن طبیعی به آیهٔ بعدی) نشانگر بارگذاری نمایش داده نمی‌شود
+    if (continuousAdvanceVerseRef.current !== currentPlayingVerseNumber) setIsLoadingAudio(true);
 
     const sources = getSourcesForReciter(selectedReciterId);
     const baseSource = sources[Math.min(sourceIndex, sources.length - 1)];
@@ -573,21 +638,37 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       }
     };
 
+    // نگهبان زمان: در شبکه‌های فیلترشده اتصال اغلب خطا نمی‌دهد و فقط معطل می‌ماند.
+    // seek روی فایل بزرگ سوره در شبکهٔ کند ممکن است طولانی شود؛ تا تکمیل seek (با سقف) صبر می‌کنیم.
+    const armWatchdog = (ms: number) => {
+      window.clearTimeout(watchdog);
+      let seekWaits = 0;
+      const check = () => {
+        if (isCancelled) return;
+        const el = audioRef.current;
+        if (!el || el.readyState >= 2) return;
+        if (el.seeking && seekWaits < 4) {
+          seekWaits++;
+          watchdog = window.setTimeout(check, ms);
+          return;
+        }
+        handleAudioErrorRef.current();
+      };
+      watchdog = window.setTimeout(check, ms);
+    };
+
     if (surahLevel) {
       // منبع «فایل کامل سوره»: آیه با نقاط برش از داخل فایل سوره پخش می‌شود
-      const letterCount = (verseNumber: number): number => {
-        const verse = verses.find((v) => v.verseNumber === verseNumber);
-        if (!verse) return 1;
-        const letters = verse.textArabic
-          .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, '')
-          .replace(/\s+/gu, '').length;
-        return Math.max(1, letters);
-      };
+      const letterCount = getLetterCount;
 
       const seekToAyahStart = () => {
         const audio = audioRef.current;
         const span = surahPlaybackRef.current;
         if (!audio || !span) return;
+        // پخش پیوسته: اگر صدا به‌طور طبیعی از آیهٔ قبلی به این آیه رسیده است، به عقب برنگرد (تکرار تکهٔ آیه)
+        const isContinuation = continuousAdvanceVerseRef.current === currentPlayingVerseNumber;
+        continuousAdvanceVerseRef.current = null;
+        if (isContinuation && !audio.paused && span.offsetMs + audio.currentTime * 1000 >= span.startMs - 5) return;
         try {
           audio.currentTime = span.seekToSec;
         } catch {
@@ -610,6 +691,8 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
         if (!plan) {
           surahPlaybackRef.current = null;
+          setAyahSpan(null);
+          audioRef.current?.pause();
           setIsPlaying(false);
           setIsLoadingAudio(false);
           setPlaybackError(describeSurahFailure(failure));
@@ -625,6 +708,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           seekToSec: Math.max(0, (plan.startMs - plan.offsetMs) / 1000),
         };
         ayahBoundaryDoneRef.current = '';
+        setAyahSpan({ startMs: plan.startMs, endMs: plan.endMs });
         setPlaybackNotice(
           plan.approximate
             ? `نقطهٔ برش دقیقی برای این بخش ثبت نشده است؛ زمان‌بندی آیات ${toPersianDigits(plan.firstVerse)} تا ${toPersianDigits(plan.lastVerse)} تقریبی است.`
@@ -668,12 +752,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             const readyEvents = ['loadeddata', 'canplay', 'playing', 'seeked'];
             readyEvents.forEach((event) => audio.addEventListener(event, onReady, { once: true }));
             detachReady = () => readyEvents.forEach((event) => audio.removeEventListener(event, onReady));
-            watchdog = window.setTimeout(() => {
-              if (isCancelled) return;
-              if (audioRef.current && audioRef.current.readyState < 2) {
-                handleAudioErrorRef.current();
-              }
-            }, plan.viaProxy ? 15000 : 7000);
+            armWatchdog(plan.viaProxy ? 15000 : 7000);
           }
         }
 
@@ -683,10 +762,28 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         }
 
         startPlayback();
+
+        // پیش‌دریافت تکهٔ آیهٔ بعدی تا تعویض آیه بدون مکث شبکه انجام شود (فقط برش بایتی آنلاین)
+        if (plan.mode === 'slice' && !plan.isOffline && isPlayingRef.current) {
+          const nextVerseNumber = currentPlayingVerseNumber + 1;
+          if (nextVerseNumber <= currentSurah.versesCount) {
+            prefetchSurahPlayback({
+              reciterId: selectedReciterId,
+              source: baseSource,
+              sourceIndex,
+              surahId: currentSurah.id,
+              verseNumber: nextVerseNumber,
+              route: plan.viaProxy ? 'proxy' : 'direct',
+              letterCount,
+              preferSeek: preferSeekRef.current,
+            });
+          }
+        }
       });
     } else {
       surahPlaybackRef.current = null;
       ayahBoundaryDoneRef.current = '';
+      setAyahSpan(null);
       setPlaybackNotice(null);
 
       resolvePlayableUrl(
@@ -748,12 +845,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             el.removeEventListener('loadeddata', onReady);
             el.removeEventListener('canplay', onReady);
           };
-          watchdog = window.setTimeout(() => {
-            if (isCancelled) return;
-            if (audioRef.current && audioRef.current.readyState < 2) {
-              handleAudioErrorRef.current();
-            }
-          }, viaProxy ? 15000 : 7000);
+          armWatchdog(viaProxy ? 15000 : 7000);
         }
 
         // رهاسازی با تاخیر آدرس قبلی جهت جلوگیری از خطای ناگهانی پخش
@@ -826,12 +918,13 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
   };
 
-  const handleNextVerse = () => {
+  const handleNextVerse = (continuous = false) => {
+    continuousAdvanceVerseRef.current = continuous ? currentPlayingVerseNumber + 1 : null;
     const currentIndex = verses.findIndex((v) => v.verseNumber === currentPlayingVerseNumber);
     if (currentIndex !== -1 && currentIndex < verses.length - 1) {
       setCurrentRepeatIndex(1);
       setPlaybackError(null);
-      setIsLoadingAudio(true);
+      if (!continuous) setIsLoadingAudio(true);
       onSelectVerseToPlay(verses[currentIndex + 1].verseNumber);
     } else if (currentIndex !== -1 && currentIndex === verses.length - 1) {
       if (onAutoAdvanceToNextSurah) {
@@ -850,7 +943,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       if (nextNum <= currentSurah.versesCount) {
         setCurrentRepeatIndex(1);
         setPlaybackError(null);
-        setIsLoadingAudio(true);
+        if (!continuous) setIsLoadingAudio(true);
         onSelectVerseToPlay(nextNum);
       } else if (onAutoAdvanceToNextSurah) {
         setCurrentRepeatIndex(1);
@@ -862,6 +955,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   };
 
   const handlePrevVerse = () => {
+    continuousAdvanceVerseRef.current = null;
     const currentIndex = verses.findIndex((v) => v.verseNumber === currentPlayingVerseNumber);
     if (currentIndex > 0) {
       setCurrentRepeatIndex(1);
@@ -871,7 +965,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
   };
 
-  const handleAudioEnded = () => {
+  /**
+   * پایان آیه: تکرار آیه، تایمر خواب و رفتن به آیهٔ بعدی.
+   * continuous یعنی پخش «فایل کامل سوره» بدون توقف ادامه دارد و صدا نباید متوقف شود.
+   */
+  const advanceAfterAyah = (continuous: boolean) => {
     if (repeatTarget > 1) {
       if (repeatTarget >= 999 || currentRepeatIndex < repeatTarget) {
         setCurrentRepeatIndex((prev) => prev + 1);
@@ -901,9 +999,40 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
 
     setCurrentRepeatIndex(1);
-    handleNextVerse();
+    handleNextVerse(continuous);
   };
-  handleAudioEndedRef.current = handleAudioEnded;
+
+  /** پایان طبیعی فایل صوتی (رویداد ended) */
+  const handleAudioEnded = () => advanceAfterAyah(false);
+
+  /**
+   * رسیدن به مرز پایان آیه در «فایل کامل سوره».
+   * در حالت seek (کل فایل سوره بارگذاری است) صدا متوقف نمی‌شود و پخش پیوسته ادامه می‌یابد؛
+   * در حالت slice (سوره‌های VBR) برای تعویض تکه، صدا متوقف می‌شود.
+   */
+  const finishAyah = (audio: HTMLAudioElement, span: NonNullable<typeof surahPlaybackRef.current>) => {
+    ayahBoundaryDoneRef.current = span.key;
+    const isLastAyah = currentPlayingVerseNumber >= currentSurah.versesCount;
+    const continuous = span.mode === 'seek' && !isLastAyah;
+    if (!continuous) audio.pause();
+    advanceAfterAyah(continuous);
+  };
+  finishAyahRef.current = finishAyah;
+
+  // منبع «فایل کامل سوره»: رویداد timeupdate حدوداً هر ۲۵۰ میلی‌ثانیه رخ می‌دهد و برای تشخیص به‌موقع مرز آیه کافی نیست؛
+  // با این پایش، تغییر آیه در همان لحظهٔ عبور از مرز انجام می‌شود تا تکهٔ ابتدای آیهٔ بعدی پیش از تغییر وضعیت شنیده نشود.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const span = surahPlaybackRef.current;
+      if (!audio || !span || audio.paused || audio.seeking || span.endMs === null) return;
+      if (ayahBoundaryDoneRef.current === span.key) return;
+      if (span.offsetMs + audio.currentTime * 1000 < span.endMs) return;
+      finishAyahRef.current(audio, span);
+    }, 20);
+    return () => window.clearInterval(timer);
+  }, [isPlaying]);
 
   const handleTimeUpdate = () => {
     const audio = audioRef.current;
@@ -914,15 +1043,13 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     const fileTimeMs = span ? span.offsetMs + audio.currentTime * 1000 : audio.currentTime * 1000;
 
     if (span) {
-      const endMs = span.endMs ?? (span.offsetMs + (Number.isFinite(audio.duration) ? audio.duration * 1000 : 0));
-      const lengthMs = endMs - span.startMs;
-      if (lengthMs > 0) {
-        setAudioProgress(Math.min(100, Math.max(0, ((fileTimeMs - span.startMs) / lengthMs) * 100)));
+      // نوار پیشرفت، کل سوره را نشان می‌دهد (نه فقط آیهٔ جاری)
+      const totalMs = getSurahTotalMs();
+      if (totalMs > 0) {
+        setAudioProgress(Math.min(100, Math.max(0, (fileTimeMs / totalMs) * 100)));
       }
-      if (span.endMs !== null && fileTimeMs >= span.endMs && ayahBoundaryDoneRef.current !== span.key) {
-        ayahBoundaryDoneRef.current = span.key;
-        audio.pause();
-        handleAudioEndedRef.current();
+      if (!audio.seeking && span.endMs !== null && fileTimeMs >= span.endMs && ayahBoundaryDoneRef.current !== span.key) {
+        finishAyahRef.current(audio, span);
         return;
       }
     } else if (audio.duration) {
@@ -951,6 +1078,30 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       lastActiveWordKeyRef.current = activeKey;
       onActiveWordChange?.(activeRange);
     }
+  };
+
+  /**
+   * نوار پیشرفت کل سوره: آیهٔ زیر نقطهٔ کلیک انتخاب می‌شود و پخش از ابتدای همان آیه انجام می‌گیرد.
+   * وضعیت پخش/مکث حفظ می‌شود (مانند دکمه‌های آیهٔ بعد/قبل).
+   */
+  const selectAyahFromSlider = (verseNumber: number) => {
+    const audio = audioRef.current;
+    const span = surahPlaybackRef.current;
+    continuousAdvanceVerseRef.current = null;
+    setCurrentRepeatIndex(1);
+    setPlaybackError(null);
+    if (audio && span && verseNumber === currentPlayingVerseNumber) {
+      // همان آیهٔ جاری: بازگشت به ابتدای آیه
+      ayahBoundaryDoneRef.current = '';
+      try {
+        audio.currentTime = span.seekToSec;
+      } catch {
+        // metadata not ready yet
+      }
+      return;
+    }
+    setIsLoadingAudio(true);
+    onSelectVerseToPlay(verseNumber);
   };
 
   // مدیریت خطای پخش با اولویت قطعی کش آفلاین و چرخش بین سرورها
@@ -1129,6 +1280,15 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
   const hasActiveOptionsBadge = repeatTarget > 1 || sleepTimer !== null || playbackRate !== 1;
 
+  /** محدودهٔ آیهٔ جاری روی نوار کل سوره (درصد از ابتدای سوره؛ نوار از راست پر می‌شود) */
+  const ayahSegmentStyle = (() => {
+    if (!ayahSpan || !surahTotalMs) return null;
+    const endMs = ayahSpan.endMs ?? surahTotalMs;
+    const start = Math.min(100, Math.max(0, (ayahSpan.startMs / surahTotalMs) * 100));
+    const end = Math.min(100, Math.max(start, (endMs / surahTotalMs) * 100));
+    return { start, width: Math.max(0.5, end - start) };
+  })();
+
   return (
     <>
       <div
@@ -1151,28 +1311,35 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(audioProgress)}
+          aria-valuetext={ayahSpan ? `آیه ${toPersianDigits(currentPlayingVerseNumber)}` : undefined}
           onClick={(e) => {
             if (!audioRef.current) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const clickX = e.clientX - rect.left;
             const width = rect.width;
             const percent = Math.min(1, Math.max(0, 1 - clickX / width));
-            const span = surahPlaybackRef.current;
-            if (span) {
-              // منبع «فایل کامل سوره»: جابه‌جایی فقط در محدودهٔ آیهٔ جاری
-              const durationMs = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration * 1000 : 0;
-              const endMs = span.endMs ?? span.offsetMs + durationMs;
-              const targetMs = span.startMs + percent * (endMs - span.startMs);
-              audioRef.current.currentTime = Math.max(0, (targetMs - span.offsetMs) / 1000);
+            if (isSurahLevelSource(currentAudioSource)) {
+              // منبع «فایل کامل سوره»: نوار کل سوره است؛ کلیک، آیهٔ زیر آن نقطه را از ابتدا پخش می‌کند
+              const totalMs = getSurahTotalMs();
+              const verse = totalMs > 0 && surahSegment
+                ? findVerseAtTime(surahSegment, percent * totalMs, getLetterCount)
+                : null;
+              if (verse) selectAyahFromSlider(verse);
               return;
             }
             if (!audioRef.current.duration) return;
             audioRef.current.currentTime = percent * audioRef.current.duration;
           }}
         >
-          <div className="h-1.5 w-full rounded-full bg-stone-200 dark:bg-slate-800 overflow-hidden">
+          <div className="relative h-1.5 w-full rounded-full bg-stone-200 dark:bg-slate-800 overflow-hidden">
+            {ayahSegmentStyle && (
+              <div
+                className="absolute top-0 bottom-0 bg-amber-500/30 dark:bg-amber-400/30"
+                style={{ right: `${ayahSegmentStyle.start}%`, width: `${ayahSegmentStyle.width}%` }}
+              />
+            )}
             <div
-              className="h-full rounded-full bg-gradient-to-l from-amber-400 to-teal-600 transition-all duration-150"
+              className="relative h-full rounded-full bg-gradient-to-l from-amber-400 to-teal-600 transition-all duration-150"
               style={{ width: `${audioProgress}%` }}
             />
           </div>
@@ -1203,7 +1370,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                 تلاش مجدد
               </button>
               <button
-                onClick={handleNextVerse}
+                onClick={() => handleNextVerse()}
                 className="px-2 py-1 rounded-lg bg-black/10 dark:bg-white/10 hover:bg-black/20 text-slate-700 dark:text-slate-200 text-[10px] font-bold transition-colors cursor-pointer"
                 title="رفتن به آیه بعدی"
               >
@@ -1301,7 +1468,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               </button>
 
               <button
-                onClick={handleNextVerse}
+                onClick={() => handleNextVerse()}
                 className="w-9 h-9 sm:w-11 sm:h-11 flex items-center justify-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 transition-colors active:scale-95 cursor-pointer"
                 title="آیه بعدی"
                 aria-label="آیه بعدی"

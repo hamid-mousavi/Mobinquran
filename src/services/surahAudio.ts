@@ -150,6 +150,50 @@ export function getAyahSpan(
   };
 }
 
+/**
+ * طول کل سوره بر اساس آخرین نقطهٔ برش (میلی‌ثانیه)؛ null اگر انتهای سوره نقطهٔ برش نداشته باشد.
+ */
+export function getSurahDurationMs(segment: SurahSegmentData): number | null {
+  const last = segment.cuts[segment.cuts.length - 1];
+  return typeof last === 'number' ? last : null;
+}
+
+/**
+ * شمارهٔ آیه‌ای که زمان داده‌شده در آن قرار دارد.
+ *
+ * مرزهای نامشخص (نقطهٔ برش null) مانند getAyahSpan به‌صورت بلوکی با تقسیم به نسبت تعداد حروف در نظر گرفته می‌شوند.
+ * اگر زمان پیش از اولین نقطهٔ برش معلوم باشد، آیهٔ اول و اگر پس از آخرین نقطهٔ برش باشد، آخرین آیه برگردانده می‌شود.
+ */
+export function findVerseAtTime(
+  segment: SurahSegmentData,
+  timeMs: number,
+  letterCount: (verseNumber: number) => number = () => 1
+): number | null {
+  const cuts = segment.cuts;
+  const verseCount = cuts.length - 1;
+  if (verseCount < 1) return null;
+
+  // آخرین نقطهٔ برش معلوم که پیش از زمان داده‌شده است (نقاط برش معلوم صعودی‌اند؛ تعدادشان کم است)
+  let known = -1;
+  for (let i = 0; i <= verseCount; i++) {
+    const value = cuts[i];
+    if (value !== null && value <= timeMs) known = i;
+  }
+  if (known === -1) return 1;
+  if (known >= verseCount) return verseCount;
+
+  const candidate = known + 1;
+  if (cuts[candidate] !== null) return candidate;
+
+  // بلوک آیاتی که نقطهٔ برش ندارند: مرزهای میانی با getAyahSpan تخمین زده می‌شوند
+  for (let verse = candidate; verse <= verseCount; verse++) {
+    const span = getAyahSpan(segment, verse, letterCount);
+    if (!span) break;
+    if (span.endMs === null || timeMs < span.endMs) return verse;
+  }
+  return candidate;
+}
+
 /** فایل سوره نرخ بیت متغیر دارد؟ (نیازمند برش بایتی به‌جای seek زمانی) */
 export const isVariableBitrate = (segment: SurahSegmentData): boolean => !!segment.seek;
 

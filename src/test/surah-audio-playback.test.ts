@@ -8,7 +8,12 @@ vi.mock('../services/audioCacheService', () => ({
   getCachedSurahAudio,
 }));
 
-import { planSurahPlayback, ownsSurahBlobUrl, releaseSurahBlobUrl } from '../services/surahAudioPlayback';
+import {
+  planSurahPlayback,
+  prefetchSurahPlayback,
+  ownsSurahBlobUrl,
+  releaseSurahBlobUrl,
+} from '../services/surahAudioPlayback';
 import { getSourcesForReciter } from '../services/audioSources';
 import { getAyahSpan, getByteSlice, probeMp3Header, type SurahSegmentData } from '../services/surahAudio';
 
@@ -157,10 +162,108 @@ describe('planSurahPlayback', () => {
     expect(plan!.offsetMs).toBeCloseTo(expected.startTimeMs, 6);
     expect(plan!.startMs).toBe(span.startMs);
     expect(plan!.endMs).toBe(span.endMs);
-    expect(rangeCalls.map((c) => c.range)).toEqual([
-      'bytes=0-16383',
-      `bytes=${expected.start}-${expected.end}`,
-    ]);
+    expect(rangeCalls.at(-1)!.range).toBe(`bytes=${expected.start}-${expected.end}`);
+    // ابتدای فایل برای تشخیص هدر MP3 حداکثر یک‌بار دریافت می‌شود
+    expect(rangeCalls.filter((c) => c.range === 'bytes=0-16383').length).toBeLessThanOrEqual(1);
+  });
+
+  it('prefetches the next ayah slice so the switch needs no network request', async () => {
+    const segment = dataset.surahs['2'];
+    remoteSize = segment.size;
+    const span = getAyahSpan(segment, 4)!;
+
+    prefetchSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 4,
+      route: 'direct',
+      letterCount,
+    });
+    await vi.waitFor(() => {
+      expect(rangeCalls.some((c) => c.range.startsWith('bytes=') && c.range !== 'bytes=0-16383')).toBe(true);
+    });
+
+    const callsBefore = rangeCalls.length;
+    const { plan, failure } = await planSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 4,
+      route: null,
+      letterCount,
+    });
+
+    expect(failure).toBeNull();
+    expect(plan!.mode).toBe('slice');
+    expect(plan!.url.startsWith('blob:')).toBe(true);
+    expect(plan!.startMs).toBe(span.startMs);
+    expect(plan!.endMs).toBe(span.endMs);
+    // هنگام تعویض آیه هیچ درخواست شبکه‌ای ارسال نمی‌شود
+    expect(rangeCalls).toHaveLength(callsBefore);
+  });
+
+  it('waits for an in-flight prefetch instead of fetching the slice twice', async () => {
+    const segment = dataset.surahs['2'];
+    remoteSize = segment.size;
+
+    prefetchSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 5,
+      route: 'direct',
+      letterCount,
+    });
+    const { plan, failure } = await planSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 5,
+      route: null,
+      letterCount,
+    });
+
+    expect(failure).toBeNull();
+    expect(plan!.mode).toBe('slice');
+    const sliceRequests = rangeCalls.filter((c) => c.range !== 'bytes=0-16383');
+    expect(sliceRequests).toHaveLength(1);
+  });
+
+  it('does not use a prefetched slice for another ayah', async () => {
+    const segment = dataset.surahs['2'];
+    remoteSize = segment.size;
+
+    prefetchSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 6,
+      route: 'direct',
+      letterCount,
+    });
+    await vi.waitFor(() => {
+      expect(rangeCalls.some((c) => c.range.startsWith('bytes=') && c.range !== 'bytes=0-16383')).toBe(true);
+    });
+
+    const callsBefore = rangeCalls.length;
+    const { plan } = await planSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 2,
+      verseNumber: 7,
+      route: null,
+      letterCount,
+    });
+
+    expect(plan!.mode).toBe('slice');
+    expect(rangeCalls.length).toBeGreaterThan(callsBefore);
   });
 
   it('falls back to a time seek when asked to prefer it', async () => {
@@ -204,6 +307,34 @@ describe('planSurahPlayback', () => {
     expect(rangeCalls).toHaveLength(0);
   });
 
+  it('reads the cached surah file once for consecutive ayahs', async () => {
+    const segment = dataset.surahs['5'];
+    getCachedSurahAudio.mockResolvedValue({ blob: new Blob([new Uint8Array(segment.size)]), sourceIndex: 0 });
+
+    const first = await planSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 5,
+      verseNumber: 1,
+      route: null,
+      letterCount,
+    });
+    const second = await planSurahPlayback({
+      reciterId: 'faqih',
+      source,
+      sourceIndex: 0,
+      surahId: 5,
+      verseNumber: 2,
+      route: null,
+      letterCount,
+    });
+
+    expect(first.plan!.isOffline).toBe(true);
+    expect(second.plan!.url).toBe(first.plan!.url);
+    expect(getCachedSurahAudio).toHaveBeenCalledTimes(1);
+  });
+
   it('reports offline when nothing is cached', async () => {
     vi.stubGlobal('navigator', { onLine: false });
 
@@ -211,7 +342,7 @@ describe('planSurahPlayback', () => {
       reciterId: 'faqih',
       source,
       sourceIndex: 0,
-      surahId: 1,
+      surahId: 4,
       verseNumber: 1,
       route: null,
       letterCount,

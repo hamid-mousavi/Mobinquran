@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  findVerseAtTime,
   frameToTime,
   getAyahSpan,
   getByteSlice,
+  getSurahDurationMs,
   hasSurahSegments,
   isSurahLevelSource,
   isVariableBitrate,
@@ -86,6 +88,60 @@ describe('getAyahSpan', () => {
 
   it('returns null when the start of the surah is unknown', () => {
     expect(getAyahSpan({ size: 1, cuts: [null, 1000, 2000] }, 1)).toBeNull();
+  });
+});
+
+describe('findVerseAtTime', () => {
+  const cuts = [0, 1000, 2500, 4000];
+
+  it('maps a time inside an ayah to that ayah', () => {
+    expect(findVerseAtTime({ size: 1, cuts }, 0)).toBe(1);
+    expect(findVerseAtTime({ size: 1, cuts }, 999)).toBe(1);
+    expect(findVerseAtTime({ size: 1, cuts }, 1000)).toBe(2);
+    expect(findVerseAtTime({ size: 1, cuts }, 2499)).toBe(2);
+    expect(findVerseAtTime({ size: 1, cuts }, 2500)).toBe(3);
+    expect(findVerseAtTime({ size: 1, cuts }, 3999)).toBe(3);
+  });
+
+  it('keeps the last ayah for times at or after the end of the surah', () => {
+    expect(findVerseAtTime({ size: 1, cuts }, 4000)).toBe(3);
+    expect(findVerseAtTime({ size: 1, cuts }, 99999)).toBe(3);
+  });
+
+  it('falls back to the first ayah before the first known cut', () => {
+    expect(findVerseAtTime({ size: 1, cuts: [null, 1000, 2500] }, 500)).toBe(1);
+    expect(findVerseAtTime({ size: 1, cuts: [500, 1000, 2500] }, 100)).toBe(1);
+  });
+
+  it('uses the letter-proportional split inside a block of ayahs without cuts', () => {
+    const segment: SurahSegmentData = { size: 1, cuts: [0, 1000, null, null, 4000] };
+    const letters: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 1 };
+    const count = (v: number) => letters[v];
+    expect(findVerseAtTime(segment, 1500, count)).toBe(2);
+    expect(findVerseAtTime(segment, 1750, count)).toBe(3);
+    expect(findVerseAtTime(segment, 3000, count)).toBe(3);
+    expect(findVerseAtTime(segment, 3250, count)).toBe(4);
+    expect(findVerseAtTime(segment, 3999, count)).toBe(4);
+  });
+
+  it('returns the last ayah when the end of the surah is unknown', () => {
+    expect(findVerseAtTime({ size: 1, cuts: [0, 1000, null] }, 1500)).toBe(2);
+  });
+
+  it('returns null without any ayah', () => {
+    expect(findVerseAtTime({ size: 1, cuts: [] }, 0)).toBeNull();
+    expect(findVerseAtTime({ size: 1, cuts: [0] }, 0)).toBeNull();
+  });
+});
+
+describe('getSurahDurationMs', () => {
+  it('returns the last cut', () => {
+    expect(getSurahDurationMs({ size: 1, cuts: [0, 1000, 4000] })).toBe(4000);
+  });
+
+  it('returns null when the end of the surah is unknown', () => {
+    expect(getSurahDurationMs({ size: 1, cuts: [0, 1000, null] })).toBeNull();
+    expect(getSurahDurationMs({ size: 1, cuts: [] })).toBeNull();
   });
 });
 
@@ -210,6 +266,18 @@ describe('Al-Faqih timing data', () => {
         const span = getAyahSpan(segment, verse);
         expect(span, `${surah.id}:${verse}`).not.toBeNull();
         expect(span!.endMs ?? Number.POSITIVE_INFINITY, `${surah.id}:${verse}`).toBeGreaterThan(span!.startMs);
+      }
+    }
+  });
+
+  it('maps the start and the middle of every ayah back to that ayah', () => {
+    for (const [id, segment] of Object.entries(segments.surahs)) {
+      const verseCount = segment.cuts.length - 1;
+      for (let verse = 1; verse <= verseCount; verse++) {
+        const span = getAyahSpan(segment, verse)!;
+        const endMs = span.endMs ?? span.startMs + 1000;
+        expect(findVerseAtTime(segment, span.startMs + 1), `${id}:${verse}`).toBe(verse);
+        expect(findVerseAtTime(segment, Math.floor((span.startMs + endMs) / 2)), `${id}:${verse}`).toBe(verse);
       }
     }
   });
