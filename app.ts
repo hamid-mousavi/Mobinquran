@@ -178,6 +178,9 @@ export function createApp() {
       'upload.wikimedia.org',
       'ahlolbait.com',
       'static.ahlolbait.com',
+      'mp3quran.net',
+      'cdn.mp3quran.net',
+      'www.mp3quran.net',
     ];
 
     const controller = new AbortController();

@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { Surah, Verse } from '../types';
 import { toPersianDigits } from '../utils/textNormalization';
-import { getAudioSourceUrl, ReciterId } from '../services/audioSources';
+import { getAudioSourceUrl, PER_AYAH_RECITER_IDS, ReciterId } from '../services/audioSources';
 import { QURAN_STORIES } from '../data/quranStories';
 import { RealisticQuizView, QuizQuestionItem } from './RealisticQuizView';
 import { ReciterSelectorDropdown } from './ReciterSelectorDropdown';
@@ -1313,6 +1313,7 @@ export const MemorizationQuizStudio: React.FC<MemorizationQuizStudioProps> = ({
               <ReciterSelectorDropdown
                 selectedId={selectedReciterId}
                 onSelect={(id) => setSelectedReciterId(id)}
+                reciterIds={PER_AYAH_RECITER_IDS}
                 darkMode={darkMode}
                 label="قاری ترتیل برای پخش صوتی سوالات:"
               />

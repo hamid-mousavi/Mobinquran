@@ -61,6 +61,27 @@ import {
   type ActiveWordRange,
   type WordTimingSegment,
 } from '../services/recitationWordTimings';
+import { isSurahLevelSource } from '../services/surahAudio';
+import {
+  planSurahPlayback,
+  ownsSurahBlobUrl,
+  releaseSurahBlobUrl,
+  type SurahPlaybackFailure,
+} from '../services/surahAudioPlayback';
+
+/**
+ * آزادسازی با تأخیر آدرس Blob قبلی (جهت جلوگیری از خطای ناگهانی پخش).
+ * آدرس فایل کامل سوره در ماژول پخش سوره نگه‌داری می‌شود و باید از همان مسیر آزاد شود.
+ */
+const revokeBlobLater = (url: string) => {
+  setTimeout(() => {
+    if (ownsSurahBlobUrl(url)) {
+      releaseSurahBlobUrl(url);
+    } else {
+      URL.revokeObjectURL(url);
+    }
+  }, 2500);
+};
 
 interface AudioPlayerBarProps {
   currentSurah: Surah;
@@ -186,7 +207,31 @@ const RECITERS: Reciter[] = [
     initials: 'م‌ا',
     avatarColor: 'bg-amber-800 text-white',
   },
+  {
+    id: 'faqih',
+    name: 'شیخ محمد الفقیه',
+    subname: 'ترتیل یمنی به روایت حفص از عاصم',
+    bio: 'قاری سرشناس یمنی با ترتیلی خاشع و شمرده؛ تلاوت کامل قرآن کریم به روایت حفص از عاصم که به‌صورت فایل کامل هر سوره منتشر شده است.',
+    initials: 'م‌ف',
+    avatarColor: 'bg-lime-700 text-white',
+  },
 ];
+
+/** پیام قابل‌فهم برای شکست برنامه‌ریزی پخش از فایل کامل سوره */
+const describeSurahFailure = (failure: SurahPlaybackFailure | null): string => {
+  switch (failure) {
+    case 'offline':
+      return 'ارتباط اینترنت قطع است و فایل این سوره در حافظه آفلاین موجود نیست؛ لطفاً سوره را از بخش دانلودها دریافت کنید.';
+    case 'size-mismatch':
+      return 'فایل صوتی این سوره روی سرور با فایلی که زمان‌بندی آیه‌ها برایش ساخته شده یکسان نیست؛ پخش آیه‌به‌آیهٔ آن ممکن نیست.';
+    case 'no-span':
+      return 'زمان‌بندی این آیه در فایل سوره ثبت نشده است؛ آیهٔ دیگری را انتخاب کنید.';
+    case 'no-url':
+      return 'فایل صوتی این سوره برای این قاری یافت نشد.';
+    default:
+      return 'اطلاعات زمان‌بندی آیه‌های این سوره در دسترس نیست.';
+  }
+};
 
 const REPEAT_OPTIONS = [
   { value: 1, label: '۱ بار' },
@@ -256,6 +301,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
   }, [selectedReciterId]);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
   const [wordTimingSegments, setWordTimingSegments] = useState<WordTimingSegment[] | null>(null);
 
   // مودال‌ها و کشوهای دسته‌بندی‌شده
@@ -302,6 +348,20 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const activeBlobUrlRef = useRef<string | null>(null);
   const currentRawUrlRef = useRef<string | null>(null);
   const lastActiveWordKeyRef = useRef('');
+  // پخش از «فایل کامل سوره»: بازهٔ آیهٔ جاری در فایل سوره (null = منبع آیه‌به‌آیه است)
+  const surahPlaybackRef = useRef<{
+    key: string;
+    mode: 'seek' | 'slice';
+    /** زمان فایل سوره (میلی‌ثانیه) متناظر با currentTime = 0 */
+    offsetMs: number;
+    startMs: number;
+    endMs: number | null;
+    /** مقدار currentTime برای شروع آیه */
+    seekToSec: number;
+  } | null>(null);
+  const ayahBoundaryDoneRef = useRef('');
+  const preferSeekRef = useRef(false);
+  const handleAudioEndedRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -378,16 +438,16 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     onActiveWordChange?.(null);
 
     if (!wordByWordEnabled) return;
-    if (selectedReciterId !== 'husary' && selectedReciterId !== 'minshawi' && selectedReciterId !== 'abdulbasit') return;
+    if (!hasWordTimingsForSource(selectedReciterId, sourceIndex)) return;
 
-    loadWordTimingSegments(selectedReciterId, currentSurah.id, currentPlayingVerseNumber).then((segments) => {
+    loadWordTimingSegments(selectedReciterId, currentSurah.id, currentPlayingVerseNumber, sourceIndex).then((segments) => {
       if (!cancelled) setWordTimingSegments(segments);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [currentSurah.id, currentPlayingVerseNumber, selectedReciterId, wordByWordEnabled, onActiveWordChange]);
+  }, [currentSurah.id, currentPlayingVerseNumber, selectedReciterId, sourceIndex, wordByWordEnabled, onActiveWordChange]);
 
   // Media Session API — کنترل از قفل صفحه / اعلان
   useEffect(() => {
@@ -468,12 +528,14 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     let isCancelled = false;
     let watchdog: number | undefined;
     let detachReady: (() => void) | null = null;
+    let detachMetadata: (() => void) | null = null;
 
     // مسیر اجباری فقط برای همین آیه معتبر است؛ با عوض‌شدن آیه/قاری ریست می‌شود
     const routeKey = `${currentSurah.id}:${currentPlayingVerseNumber}:${selectedReciterId}`;
     if (lastRouteKeyRef.current !== routeKey) {
       lastRouteKeyRef.current = routeKey;
       forceRouteRef.current = null;
+      preferSeekRef.current = false;
     }
     const forcedRoute = forceRouteRef.current;
     forceRouteRef.current = null;
@@ -482,80 +544,15 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     if (!forcedRoute) setPlaybackError(null);
     setIsLoadingAudio(true);
 
-    resolvePlayableUrl(
-      selectedReciterId,
-      currentSurah.id,
-      currentPlayingVerseNumber,
-      sourceIndex,
-      forcedRoute
-    ).then(({ url: playableUrl, sourceIndex: matchedIndex, viaProxy, host }) => {
-      if (isCancelled || !audioRef.current) return;
+    const sources = getSourcesForReciter(selectedReciterId);
+    const baseSource = sources[Math.min(sourceIndex, sources.length - 1)];
+    const surahLevel = isSurahLevelSource(baseSource);
 
-      if (!playableUrl) {
-        setIsPlaying(false);
-        setIsLoadingAudio(false);
-        const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-        if (!isOnline) {
-          setPlaybackError(`صوت آیه ${toPersianDigits(currentPlayingVerseNumber)} در حافظه آفلاین موجود نیست؛ لطفاً سوره را از بخش دانلودها دریافت کنید.`);
-        } else {
-          setPlaybackError(`فایل صوتی آیه ${toPersianDigits(currentPlayingVerseNumber)} برای این قاری یافت نشد.`);
-        }
-        return;
-      }
-
-      currentRawUrlRef.current = playableUrl;
-      currentRouteRef.current = {
-        viaProxy: !!viaProxy,
-        host: host ?? null,
-        sourceIndex: matchedIndex,
-        reciterId: selectedReciterId,
-        surahId: currentSurah.id,
-        verseNumber: currentPlayingVerseNumber,
-      };
-
-      if (matchedIndex !== sourceIndex) {
-        setWorkingSourceIndex(selectedReciterId, matchedIndex);
-      }
-
-      const oldBlob = activeBlobUrlRef.current;
-      if (playableUrl.startsWith('blob:')) {
-        activeBlobUrlRef.current = playableUrl;
-      } else {
-        activeBlobUrlRef.current = null;
-      }
-
-      audioRef.current.src = playableUrl;
-      audioRef.current.playbackRate = playbackRate;
-
-      // نگهبان زمان: در شبکه‌های فیلترشده اتصال اغلب خطا نمی‌دهد و فقط معطل می‌ماند
-      if (!playableUrl.startsWith('blob:')) {
-        const el = audioRef.current;
-        const onReady = () => {
-          window.clearTimeout(watchdog);
-          // اگر پخش با پروکسی موفق شد، برای آیه‌های بعدی هم همین مسیر انتخاب می‌شود
-          if (viaProxy && host) markProxyWorking(host);
-        };
-        el.addEventListener('loadeddata', onReady, { once: true });
-        el.addEventListener('canplay', onReady, { once: true });
-        detachReady = () => {
-          el.removeEventListener('loadeddata', onReady);
-          el.removeEventListener('canplay', onReady);
-        };
-        watchdog = window.setTimeout(() => {
-          if (isCancelled) return;
-          if (audioRef.current && audioRef.current.readyState < 2) {
-            handleAudioErrorRef.current();
-          }
-        }, viaProxy ? 15000 : 7000);
-      }
-
-      // رهاسازی با تاخیر آدرس قبلی جهت جلوگیری از خطای ناگهانی پخش
-      if (oldBlob && oldBlob !== playableUrl) {
-        setTimeout(() => URL.revokeObjectURL(oldBlob), 2500);
-      }
-
+    const startPlayback = () => {
+      const audio = audioRef.current;
+      if (!audio) return;
       if (isPlayingRef.current) {
-        const p = audioRef.current.play();
+        const p = audio.play();
         if (p !== undefined) {
           p.then(() => {
             if (isCancelled) return;
@@ -574,12 +571,204 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       } else {
         setIsLoadingAudio(false);
       }
-    });
+    };
 
-    // پیش‌بارگذاری هوشمند آیه بعدی جهت پخش پیوسته
+    if (surahLevel) {
+      // منبع «فایل کامل سوره»: آیه با نقاط برش از داخل فایل سوره پخش می‌شود
+      const letterCount = (verseNumber: number): number => {
+        const verse = verses.find((v) => v.verseNumber === verseNumber);
+        if (!verse) return 1;
+        const letters = verse.textArabic
+          .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/gu, '')
+          .replace(/\s+/gu, '').length;
+        return Math.max(1, letters);
+      };
+
+      const seekToAyahStart = () => {
+        const audio = audioRef.current;
+        const span = surahPlaybackRef.current;
+        if (!audio || !span) return;
+        try {
+          audio.currentTime = span.seekToSec;
+        } catch {
+          // metadata not ready yet
+        }
+      };
+
+      planSurahPlayback({
+        reciterId: selectedReciterId,
+        source: baseSource,
+        sourceIndex,
+        surahId: currentSurah.id,
+        verseNumber: currentPlayingVerseNumber,
+        route: forcedRoute,
+        letterCount,
+        preferSeek: preferSeekRef.current,
+      }).then(({ plan, failure }) => {
+        if (isCancelled || !audioRef.current) return;
+        const audio = audioRef.current;
+
+        if (!plan) {
+          surahPlaybackRef.current = null;
+          setIsPlaying(false);
+          setIsLoadingAudio(false);
+          setPlaybackError(describeSurahFailure(failure));
+          return;
+        }
+
+        surahPlaybackRef.current = {
+          key: routeKey,
+          mode: plan.mode,
+          offsetMs: plan.offsetMs,
+          startMs: plan.startMs,
+          endMs: plan.endMs,
+          seekToSec: Math.max(0, (plan.startMs - plan.offsetMs) / 1000),
+        };
+        ayahBoundaryDoneRef.current = '';
+        setPlaybackNotice(
+          plan.approximate
+            ? `نقطهٔ برش دقیقی برای این بخش ثبت نشده است؛ زمان‌بندی آیات ${toPersianDigits(plan.firstVerse)} تا ${toPersianDigits(plan.lastVerse)} تقریبی است.`
+            : null
+        );
+
+        currentRawUrlRef.current = plan.url;
+        currentRouteRef.current = {
+          viaProxy: plan.viaProxy,
+          host: plan.host,
+          sourceIndex: plan.sourceIndex,
+          reciterId: selectedReciterId,
+          surahId: currentSurah.id,
+          verseNumber: currentPlayingVerseNumber,
+        };
+
+        const oldBlob = activeBlobUrlRef.current;
+        activeBlobUrlRef.current = plan.blobUrl;
+
+        // اگر همین فایل سوره از قبل بارگذاری شده، فقط به ابتدای آیه seek می‌کنیم (بدون بارگذاری دوباره)
+        const sameSource =
+          !audio.error &&
+          audio.readyState >= 1 &&
+          audio.src === new URL(plan.url, window.location.href).href;
+
+        if (sameSource) {
+          seekToAyahStart();
+        } else {
+          audio.src = plan.url;
+          audio.playbackRate = playbackRate;
+          audio.addEventListener('loadedmetadata', seekToAyahStart, { once: true });
+          detachMetadata = () => audio.removeEventListener('loadedmetadata', seekToAyahStart);
+
+          // نگهبان زمان: در شبکه‌های فیلترشده اتصال اغلب خطا نمی‌دهد و فقط معطل می‌ماند
+          if (!plan.url.startsWith('blob:')) {
+            const onReady = () => {
+              window.clearTimeout(watchdog);
+              // اگر پخش با پروکسی موفق شد، برای آیه‌های بعدی هم همین مسیر انتخاب می‌شود
+              if (plan.viaProxy && plan.host) markProxyWorking(plan.host);
+            };
+            const readyEvents = ['loadeddata', 'canplay', 'playing', 'seeked'];
+            readyEvents.forEach((event) => audio.addEventListener(event, onReady, { once: true }));
+            detachReady = () => readyEvents.forEach((event) => audio.removeEventListener(event, onReady));
+            watchdog = window.setTimeout(() => {
+              if (isCancelled) return;
+              if (audioRef.current && audioRef.current.readyState < 2) {
+                handleAudioErrorRef.current();
+              }
+            }, plan.viaProxy ? 15000 : 7000);
+          }
+        }
+
+        // رهاسازی با تاخیر آدرس قبلی جهت جلوگیری از خطای ناگهانی پخش
+        if (oldBlob && oldBlob !== plan.url) {
+          revokeBlobLater(oldBlob);
+        }
+
+        startPlayback();
+      });
+    } else {
+      surahPlaybackRef.current = null;
+      ayahBoundaryDoneRef.current = '';
+      setPlaybackNotice(null);
+
+      resolvePlayableUrl(
+        selectedReciterId,
+        currentSurah.id,
+        currentPlayingVerseNumber,
+        sourceIndex,
+        forcedRoute
+      ).then(({ url: playableUrl, sourceIndex: matchedIndex, viaProxy, host }) => {
+        if (isCancelled || !audioRef.current) return;
+
+        if (!playableUrl) {
+          setIsPlaying(false);
+          setIsLoadingAudio(false);
+          const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+          if (!isOnline) {
+            setPlaybackError(`صوت آیه ${toPersianDigits(currentPlayingVerseNumber)} در حافظه آفلاین موجود نیست؛ لطفاً سوره را از بخش دانلودها دریافت کنید.`);
+          } else {
+            setPlaybackError(`فایل صوتی آیه ${toPersianDigits(currentPlayingVerseNumber)} برای این قاری یافت نشد.`);
+          }
+          return;
+        }
+
+        currentRawUrlRef.current = playableUrl;
+        currentRouteRef.current = {
+          viaProxy: !!viaProxy,
+          host: host ?? null,
+          sourceIndex: matchedIndex,
+          reciterId: selectedReciterId,
+          surahId: currentSurah.id,
+          verseNumber: currentPlayingVerseNumber,
+        };
+
+        if (matchedIndex !== sourceIndex) {
+          setWorkingSourceIndex(selectedReciterId, matchedIndex);
+        }
+
+        const oldBlob = activeBlobUrlRef.current;
+        if (playableUrl.startsWith('blob:')) {
+          activeBlobUrlRef.current = playableUrl;
+        } else {
+          activeBlobUrlRef.current = null;
+        }
+
+        audioRef.current.src = playableUrl;
+        audioRef.current.playbackRate = playbackRate;
+
+        // نگهبان زمان: در شبکه‌های فیلترشده اتصال اغلب خطا نمی‌دهد و فقط معطل می‌ماند
+        if (!playableUrl.startsWith('blob:')) {
+          const el = audioRef.current;
+          const onReady = () => {
+            window.clearTimeout(watchdog);
+            // اگر پخش با پروکسی موفق شد، برای آیه‌های بعدی هم همین مسیر انتخاب می‌شود
+            if (viaProxy && host) markProxyWorking(host);
+          };
+          el.addEventListener('loadeddata', onReady, { once: true });
+          el.addEventListener('canplay', onReady, { once: true });
+          detachReady = () => {
+            el.removeEventListener('loadeddata', onReady);
+            el.removeEventListener('canplay', onReady);
+          };
+          watchdog = window.setTimeout(() => {
+            if (isCancelled) return;
+            if (audioRef.current && audioRef.current.readyState < 2) {
+              handleAudioErrorRef.current();
+            }
+          }, viaProxy ? 15000 : 7000);
+        }
+
+        // رهاسازی با تاخیر آدرس قبلی جهت جلوگیری از خطای ناگهانی پخش
+        if (oldBlob && oldBlob !== playableUrl) {
+          revokeBlobLater(oldBlob);
+        }
+
+        startPlayback();
+      });
+    }
+
+    // پیش‌بارگذاری هوشمند آیه بعدی جهت پخش پیوسته (فقط برای منابع آیه‌به‌آیه)
     const nextVerseNum = currentPlayingVerseNumber + 1;
     const hasNext = verses.some((v) => v.verseNumber === nextVerseNum) || nextVerseNum <= currentSurah.versesCount;
-    if (hasNext && preloadAudioRef.current) {
+    if (!surahLevel && hasNext && preloadAudioRef.current) {
       resolvePlayableUrl(
         selectedReciterId,
         currentSurah.id,
@@ -597,6 +786,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       isCancelled = true;
       window.clearTimeout(watchdog);
       detachReady?.();
+      detachMetadata?.();
     };
     // sourceIndex و retryNonce عمداً در وابستگی‌ها هستند؛ بدون آن‌ها سرور/مسیر جایگزین هرگز بارگذاری نمی‌شد
   }, [currentSurah.id, currentPlayingVerseNumber, selectedReciterId, sourceIndex, retryNonce]);
@@ -686,7 +876,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       if (repeatTarget >= 999 || currentRepeatIndex < repeatTarget) {
         setCurrentRepeatIndex((prev) => prev + 1);
         if (audioRef.current) {
-          audioRef.current.currentTime = 0;
+          const span = surahPlaybackRef.current;
+          ayahBoundaryDoneRef.current = '';
+          audioRef.current.currentTime = span ? span.seekToSec : 0;
           setIsLoadingAudio(true);
           audioRef.current.play().catch(() => {});
         }
@@ -711,12 +903,29 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     setCurrentRepeatIndex(1);
     handleNextVerse();
   };
+  handleAudioEndedRef.current = handleAudioEnded;
 
   const handleTimeUpdate = () => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    if (audio.duration) {
+    // منبع «فایل کامل سوره»: زمان جاری در فایل سوره و پایان آیه با نقطهٔ برش سنجیده می‌شود
+    const span = surahPlaybackRef.current;
+    const fileTimeMs = span ? span.offsetMs + audio.currentTime * 1000 : audio.currentTime * 1000;
+
+    if (span) {
+      const endMs = span.endMs ?? (span.offsetMs + (Number.isFinite(audio.duration) ? audio.duration * 1000 : 0));
+      const lengthMs = endMs - span.startMs;
+      if (lengthMs > 0) {
+        setAudioProgress(Math.min(100, Math.max(0, ((fileTimeMs - span.startMs) / lengthMs) * 100)));
+      }
+      if (span.endMs !== null && fileTimeMs >= span.endMs && ayahBoundaryDoneRef.current !== span.key) {
+        ayahBoundaryDoneRef.current = span.key;
+        audio.pause();
+        handleAudioEndedRef.current();
+        return;
+      }
+    } else if (audio.duration) {
       const progress = (audio.currentTime / audio.duration) * 100;
       setAudioProgress(progress);
     }
@@ -732,7 +941,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           wordTimingSegments,
           currentSurah.id,
           currentPlayingVerseNumber,
-          audio.currentTime * 1000
+          fileTimeMs
         )
       : null;
     const activeKey = activeRange
@@ -747,6 +956,69 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   // مدیریت خطای پخش با اولویت قطعی کش آفلاین و چرخش بین سرورها
   const handleAudioError = async () => {
     setIsLoadingAudio(false);
+
+    // منبع «فایل کامل سوره»: ابتدا در صورت شکست برش بایتی، seek زمانی؛ سپس مسیر دیگر (مستقیم ↔ پروکسی)
+    const errorSources = getSourcesForReciter(selectedReciterId);
+    if (isSurahLevelSource(errorSources[Math.min(sourceIndex, errorSources.length - 1)])) {
+      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      const reciterName = RECITER_NAMES[selectedReciterId] || selectedReciterId;
+      const route = currentRouteRef.current;
+      const triedKey = `${currentSurah.id}:${currentPlayingVerseNumber}:${selectedReciterId}`;
+      if (triedRoutesRef.current.key !== triedKey) {
+        triedRoutesRef.current = { key: triedKey, routes: new Set() };
+      }
+      triedRoutesRef.current.routes.add(route.viaProxy ? 'proxy' : 'direct');
+      const otherRoute: 'direct' | 'proxy' = route.viaProxy ? 'direct' : 'proxy';
+
+      if (isOnline && surahPlaybackRef.current?.mode === 'slice' && !preferSeekRef.current) {
+        preferSeekRef.current = true;
+        forceRouteRef.current = route.viaProxy ? 'proxy' : 'direct';
+        setIsLoadingAudio(true);
+        setRetryNonce((n) => n + 1);
+        return;
+      }
+
+      if (isOnline && !triedRoutesRef.current.routes.has(otherRoute)) {
+        forceRouteRef.current = otherRoute;
+        setIsLoadingAudio(true);
+        setPlaybackError(
+          otherRoute === 'proxy'
+            ? 'اتصال مستقیم به منبع صوت برقرار نشد؛ در حال امتحان مسیر جایگزین از طریق سرور برنامه…'
+            : 'در حال امتحان مسیر مستقیم…'
+        );
+        setRetryNonce((n) => n + 1);
+        return;
+      }
+
+      if (!isOnline) {
+        setIsPlaying(false);
+        const anyCached = await getAnyCachedAudioBlobUrl(currentSurah.id, currentPlayingVerseNumber);
+        if (anyCached) {
+          const altReciterName = RECITER_NAMES[anyCached.reciterId] || anyCached.reciterId;
+          setPlaybackError(`ارتباط اینترنت قطع است و صوت «${reciterName}» برای این سوره دانلود نشده است. (صوت «${altReciterName}» به‌صورت آفلاین موجود است و می‌توانید آن را از لیست قاری‌ها انتخاب کنید).`);
+        } else {
+          setPlaybackError(`ارتباط اینترنت قطع است و فایل آفلاین سورهٔ ${currentSurah.nameArabic} با صوت «${reciterName}» یافت نشد. لطفاً سوره را از بخش دانلودها دریافت کنید.`);
+        }
+        return;
+      }
+
+      const mediaCode = audioRef.current?.error ? (audioRef.current.error as MediaError).code : null;
+      const kind = classifyAudioError(mediaCode, navigator.onLine);
+      const failedIndex = Math.min(route.sourceIndex ?? sourceIndex, errorSources.length - 1);
+      logAudioError({
+        surahId: currentSurah.id,
+        verseNumber: currentPlayingVerseNumber,
+        reciterId: selectedReciterId,
+        sourceIndex: failedIndex,
+        sourceName: errorSources[failedIndex].name,
+        kind,
+        message: describeAudioError(kind),
+        url: currentRawUrlRef.current ?? '',
+      });
+      setIsPlaying(false);
+      setPlaybackError('پخش صوت این سوره از منبع mp3quran.net ممکن نشد؛ اتصال اینترنت را بررسی کنید (اگر فیلترشکن روشن است، خاموش یا عوض کنید) و «تلاش مجدد» را بزنید.');
+      return;
+    }
 
     // ۱. بررسی فوری مجدد کش آفلاین برای قاری جاری
     const cached = await getCachedAudioBlobUrl(selectedReciterId, currentSurah.id, currentPlayingVerseNumber);
@@ -763,7 +1035,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       activeBlobUrlRef.current = cached.blobUrl;
       audioRef.current.src = cached.blobUrl;
       if (oldBlob && oldBlob !== cached.blobUrl) {
-        setTimeout(() => URL.revokeObjectURL(oldBlob), 2500);
+        revokeBlobLater(oldBlob);
       }
       setWorkingSourceIndex(selectedReciterId, cached.sourceIndex);
       audioRef.current.play().then(() => {
@@ -880,12 +1152,22 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           aria-valuemax={100}
           aria-valuenow={Math.round(audioProgress)}
           onClick={(e) => {
-            if (!audioRef.current || !audioRef.current.duration) return;
+            if (!audioRef.current) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const clickX = e.clientX - rect.left;
             const width = rect.width;
-            const percent = 1 - clickX / width;
-            audioRef.current.currentTime = Math.min(1, Math.max(0, percent)) * audioRef.current.duration;
+            const percent = Math.min(1, Math.max(0, 1 - clickX / width));
+            const span = surahPlaybackRef.current;
+            if (span) {
+              // منبع «فایل کامل سوره»: جابه‌جایی فقط در محدودهٔ آیهٔ جاری
+              const durationMs = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration * 1000 : 0;
+              const endMs = span.endMs ?? span.offsetMs + durationMs;
+              const targetMs = span.startMs + percent * (endMs - span.startMs);
+              audioRef.current.currentTime = Math.max(0, (targetMs - span.offsetMs) / 1000);
+              return;
+            }
+            if (!audioRef.current.duration) return;
+            audioRef.current.currentTime = percent * audioRef.current.duration;
           }}
         >
           <div className="h-1.5 w-full rounded-full bg-stone-200 dark:bg-slate-800 overflow-hidden">
@@ -935,6 +1217,14 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* اطلاع‌رسانی غیرخطا (مثلاً تقریبی‌بودن زمان‌بندی یک بخش) */}
+        {playbackNotice && !playbackError && (
+          <div className="px-3 sm:px-4 py-1.5 text-[11px] sm:text-xs flex items-center gap-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-800 dark:text-amber-200">
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{playbackNotice}</span>
           </div>
         )}
 

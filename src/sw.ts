@@ -81,6 +81,10 @@ registerRoute(
  * باینری mp3 در Cache Storage نگهداری می‌شود و این Route نقش Range را برای Safari
  * با RangeRequestsPlugin مدیریت می‌کند (Safari بدون پاسخ 206 نمی‌تواند seek/پخش کند).
  * Hostهای مجاز برای کش: everyayah.com (ACAO *)، آینهٔ Maqra روی Hugging Face و CDN Islamic Network.
+ *
+ * mp3quran.net عمداً در این فهرست نیست: فایل‌های آن «کل سوره» هستند (تا حدود ۱۱۷ مگابایت) و RangeRequestsPlugin
+ * برای پاسخ به یک درخواست Range کوچک، کل فایل را دانلود و بدون هیچ سقف حجمی در همین کش نگه می‌دارد.
+ * پخش و ذخیرهٔ آفلاین این قاری از مسیر اختصاصی برنامه (audioCacheService + surahAudioPlayback) انجام می‌شود.
  */
 const audioHostPattern =
   /^(https:\/\/everyayah\.com\/data\/|https:\/\/huggingface\.co\/datasets\/maqra-project\/|https:\/\/cdn\.islamic\.network\/quran\/audio\/)/i;

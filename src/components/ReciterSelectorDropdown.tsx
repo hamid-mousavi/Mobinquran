@@ -8,6 +8,8 @@ interface ReciterSelectorDropdownProps {
   darkMode: boolean;
   className?: string;
   label?: string;
+  /** محدودکردن فهرست به قاریان خاص (پیش‌فرض: همهٔ قاریان) */
+  reciterIds?: ReciterId[];
 }
 
 export const ReciterSelectorDropdown: React.FC<ReciterSelectorDropdownProps> = ({
@@ -16,12 +18,13 @@ export const ReciterSelectorDropdown: React.FC<ReciterSelectorDropdownProps> = (
   darkMode,
   className = '',
   label = 'قاری ترتیل:',
+  reciterIds,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
-  const recitersList = (Object.keys(RECITER_NAMES) as ReciterId[]).map((id) => ({
+  const recitersList = (reciterIds ?? (Object.keys(RECITER_NAMES) as ReciterId[])).map((id) => ({
     id,
     name: RECITER_NAMES[id].name,
   }));
