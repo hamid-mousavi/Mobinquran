@@ -140,7 +140,7 @@ export function renderArabicWithActiveWord(verse: Verse, activeRange: ActiveWord
       <span
         key={partIndex}
         aria-current={isActive ? 'true' : undefined}
-        className={isActive ? 'text-amber-700 dark:text-amber-300 transition-colors' : undefined}
+        className={isActive ? 'text-blue-700 dark:text-blue-300 transition-colors' : undefined}
       >
         {part}
       </span>

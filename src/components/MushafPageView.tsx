@@ -337,7 +337,7 @@ const MushafPageBody: React.FC<MushafPageBodyProps> = ({
                           aria-current={isPlayingWord ? 'true' : undefined}
                           className={`cursor-pointer rounded-md transition-colors ${
                             isPlayingWord
-                              ? 'text-amber-700 dark:text-amber-300'
+                              ? 'text-blue-700 dark:text-blue-300'
                               : isPlaying
                               ? 'bg-teal-400/35 dark:bg-teal-400/25'
                               : isSel
