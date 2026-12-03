@@ -89,6 +89,36 @@ export function hasWordTimingsForSource(reciterId: ReciterId, sourceIndex: numbe
     || (reciterId === 'faqih' && sourceIndex === 0);
 }
 
+/**
+ * پایان آخرین واژهٔ هر آیه (میلی‌ثانیه از ابتدای فایل همان آیه) برای تخمین طول فایل آیه در نوار پیشرفت کل سوره.
+ * خروجی آرایه‌ای تنک است: خانهٔ i مربوط به آیهٔ i+1 و null یعنی زمان‌بندی آن آیه ثبت نشده است.
+ */
+export async function loadAyahRecitationEnds(
+  reciterId: ReciterId,
+  surahId: number,
+  sourceIndex = 0
+): Promise<(number | null)[] | null> {
+  if (!isTimedReciter(reciterId) || !hasWordTimingsForSource(reciterId, sourceIndex)) return null;
+
+  try {
+    const index = await loadTimingIndex(reciterId);
+    const ends: (number | null)[] = [];
+    const prefix = `${surahId}:`;
+    for (const [key, segments] of index) {
+      if (!key.startsWith(prefix) || segments.length === 0) continue;
+      const verseNumber = Number(key.slice(prefix.length));
+      if (!Number.isInteger(verseNumber) || verseNumber < 1) continue;
+      let endMs = 0;
+      for (const segment of segments) if (segment[3] > endMs) endMs = segment[3];
+      ends[verseNumber - 1] = endMs > 0 ? endMs : null;
+    }
+    // آیه‌های بدون زمان‌بندی به‌صورت حفره ذخیره می‌شوند؛ به null صریح تبدیل می‌شوند
+    return Array.from(ends, (value) => value ?? null);
+  } catch {
+    return null;
+  }
+}
+
 export async function loadWordTimingSegments(
   reciterId: ReciterId,
   surahId: number,
