@@ -15,6 +15,19 @@ export interface ActiveWordRange {
   wordEndIndex: number;
 }
 
+/**
+ * قاریانی که برایشان دادهٔ زمان‌بندی واژه‌ها در public/data/word-timings موجود است.
+ * فایل faqih با scripts/build-faqih-timings.mjs ساخته شده و نمایه‌هایش از پیش با متن برنامه هم‌تراز است.
+ */
+type TimedReciterId = 'husary' | 'minshawi' | 'abdulbasit' | 'faqih';
+
+const TIMING_FILES: Record<TimedReciterId, string> = {
+  husary: 'husary-64kbps.json',
+  minshawi: 'minshawi-murattal-128kbps.json',
+  abdulbasit: 'abdul-basit-murattal-64kbps.json',
+  faqih: 'faqih.json',
+};
+
 export function mapVisibleWordIndexToTimingIndex(
   reciterId: ReciterId,
   surahId: number,
@@ -43,12 +56,8 @@ interface WordTimingDataset {
 
 const timingIndexPromises: Partial<Record<ReciterId, Promise<Map<string, WordTimingSegment[]>>>> = {};
 
-async function loadTimingIndex(reciterId: 'husary' | 'minshawi' | 'abdulbasit'): Promise<Map<string, WordTimingSegment[]>> {
-  const file = {
-    husary: 'husary-64kbps.json',
-    minshawi: 'minshawi-murattal-128kbps.json',
-    abdulbasit: 'abdul-basit-murattal-64kbps.json',
-  }[reciterId];
+async function loadTimingIndex(reciterId: TimedReciterId): Promise<Map<string, WordTimingSegment[]>> {
+  const file = TIMING_FILES[reciterId];
   if (!timingIndexPromises[reciterId]) {
     timingIndexPromises[reciterId] = fetch(`/data/word-timings/${file}`)
       .then((response) => {
@@ -70,18 +79,53 @@ async function loadTimingIndex(reciterId: 'husary' | 'minshawi' | 'abdulbasit'):
   return timingIndexPromises[reciterId]!;
 }
 
+const isTimedReciter = (reciterId: ReciterId): reciterId is TimedReciterId => reciterId in TIMING_FILES;
+
 export function hasWordTimingsForSource(reciterId: ReciterId, sourceIndex: number | null): boolean {
+  if (!isTimedReciter(reciterId)) return false;
   return (reciterId === 'husary' && sourceIndex === 0)
     || (reciterId === 'minshawi' && sourceIndex === 1)
-    || (reciterId === 'abdulbasit' && (sourceIndex === 0 || sourceIndex === 1));
+    || (reciterId === 'abdulbasit' && (sourceIndex === 0 || sourceIndex === 1))
+    || (reciterId === 'faqih' && sourceIndex === 0);
+}
+
+/**
+ * پایان آخرین واژهٔ هر آیه (میلی‌ثانیه از ابتدای فایل همان آیه) برای تخمین طول فایل آیه در نوار پیشرفت کل سوره.
+ * خروجی آرایه‌ای تنک است: خانهٔ i مربوط به آیهٔ i+1 و null یعنی زمان‌بندی آن آیه ثبت نشده است.
+ */
+export async function loadAyahRecitationEnds(
+  reciterId: ReciterId,
+  surahId: number,
+  sourceIndex = 0
+): Promise<(number | null)[] | null> {
+  if (!isTimedReciter(reciterId) || !hasWordTimingsForSource(reciterId, sourceIndex)) return null;
+
+  try {
+    const index = await loadTimingIndex(reciterId);
+    const ends: (number | null)[] = [];
+    const prefix = `${surahId}:`;
+    for (const [key, segments] of index) {
+      if (!key.startsWith(prefix) || segments.length === 0) continue;
+      const verseNumber = Number(key.slice(prefix.length));
+      if (!Number.isInteger(verseNumber) || verseNumber < 1) continue;
+      let endMs = 0;
+      for (const segment of segments) if (segment[3] > endMs) endMs = segment[3];
+      ends[verseNumber - 1] = endMs > 0 ? endMs : null;
+    }
+    // آیه‌های بدون زمان‌بندی به‌صورت حفره ذخیره می‌شوند؛ به null صریح تبدیل می‌شوند
+    return Array.from(ends, (value) => value ?? null);
+  } catch {
+    return null;
+  }
 }
 
 export async function loadWordTimingSegments(
   reciterId: ReciterId,
   surahId: number,
-  verseNumber: number
+  verseNumber: number,
+  sourceIndex = 0
 ): Promise<WordTimingSegment[] | null> {
-  if (reciterId !== 'husary' && reciterId !== 'minshawi' && reciterId !== 'abdulbasit') return null;
+  if (!isTimedReciter(reciterId) || !hasWordTimingsForSource(reciterId, sourceIndex)) return null;
 
   try {
     const index = await loadTimingIndex(reciterId);

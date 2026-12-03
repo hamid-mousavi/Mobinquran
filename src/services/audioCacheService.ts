@@ -1,5 +1,6 @@
 import { db } from '../db/quranDb';
-import { ReciterId, getAudioSourceUrl, getSourcesForReciter } from './audioSources';
+import { ReciterId, getAudioSourceUrl, getProxiedAudioUrl, getSourcesForReciter } from './audioSources';
+import { isSurahLevelSource, loadSurahSegments } from './surahAudio';
 import { AudioDownloadRecord } from '../types';
 
 /**
@@ -81,11 +82,16 @@ export async function downloadSurahAudio(
   surahId: number,
   onProgress?: (current: number, total: number, verseNumber: number) => void,
   shouldCancel?: () => boolean
-): Promise<{ downloadedVerses: number; failedVerses: number[]; sourcesUsed: string[] }> {
+): Promise<{ downloadedVerses: number; failedVerses: number[]; sourcesUsed: string[]; error?: string }> {
   const total = estimateSurahVerses(surahId);
   if (total === 0) throw new Error(`سوره ${surahId} یافت نشد`);
   const cache = await getAudioCache();
   if (!cache) throw new Error('Cache Storage در دسترس نیست');
+
+  // قاریانی که تنها فایل کامل سوره دارند: یک فایل دانلود می‌شود، نه یک فایل به‌ازای هر آیه
+  if (getSourcesForReciter(reciterId).some(isSurahLevelSource)) {
+    return downloadSurahLevelAudio(reciterId, surahId, cache, onProgress, shouldCancel);
+  }
 
   let downloaded = 0;
   const failed: number[] = [];
@@ -205,6 +211,15 @@ export async function deleteSurahAudio(reciterId: ReciterId, surahId: number): P
   const cache = await getAudioCache();
   const record = await loadRecord(reciterId, surahId);
   if (cache && record) {
+    const sources = getSourcesForReciter(reciterId);
+    if (sources.some(isSurahLevelSource)) {
+      for (const src of sources) {
+        const url = src.buildUrl(surahId, 1);
+        if (url) await cache.delete(url).catch(() => undefined);
+      }
+      await db.audioDownloads.delete(audioDownloadKey(reciterId, surahId));
+      return;
+    }
     const total = estimateSurahVerses(surahId);
     for (let v = 1; v <= total; v++) {
       const url = getAudioSourceUrl(reciterId, surahId, v, 0);
@@ -305,6 +320,290 @@ export function estimateSurahAudioBytes(reciterId: ReciterId, surahId: number): 
 }
 
 /**
+ * دریافت جریانی فایل با تایم‌اوت اتصال و تایم‌اوت بی‌کاری (قطع در صورت توقف طولانی انتقال داده).
+ * بدنهٔ پاسخ به‌صورت جریان برگردانده می‌شود تا فایل‌های بزرگ بدون بارگذاری کامل در حافظه در کش ذخیره شوند.
+ */
+async function fetchStreamWithIdleTimeout(
+  url: string,
+  onChunk: (bytes: number, expectedBytes: number) => void,
+  shouldCancel?: () => boolean,
+  connectTimeoutMs = 12000,
+  idleTimeoutMs = 20000
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+  };
+  const disarm = () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  };
+
+  arm(connectTimeoutMs);
+  try {
+    const response = await fetch(url, { mode: 'cors', signal: controller.signal });
+    disarm();
+    if ((!response.ok && response.status !== 0) || !response.body) {
+      controller.abort();
+      return response;
+    }
+
+    const reader = response.body.getReader();
+    const contentLength = response.headers.get('Content-Length');
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(streamController) {
+        arm(idleTimeoutMs);
+        try {
+          const { done, value } = await reader.read();
+          disarm();
+          if (done) {
+            streamController.close();
+            return;
+          }
+          if (shouldCancel?.()) {
+            streamController.error(new Error('دانلود لغو شد'));
+            return;
+          }
+          onChunk(value.byteLength, Number(contentLength ?? 0));
+          streamController.enqueue(value);
+        } catch (err) {
+          disarm();
+          streamController.error(err);
+        }
+      },
+      cancel(reason) {
+        disarm();
+        controller.abort();
+        return reader.cancel(reason);
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      statusText: 'OK',
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        ...(contentLength ? { 'Content-Length': contentLength } : {}),
+        'Accept-Ranges': 'bytes',
+      },
+    });
+  } catch (err) {
+    disarm();
+    throw err;
+  }
+}
+
+/**
+ * آیا این مرورگر ذخیرهٔ پاسخِ جریانی را در Cache Storage می‌پذیرد؟
+ * (سافاری قدیمی فقط بدنهٔ بافرشده را می‌پذیرد؛ در آن حالت فایل در حافظه جمع‌آوری و یکجا ذخیره می‌شود.)
+ */
+let streamingCachePut: boolean | null = null;
+
+async function supportsStreamingCachePut(cache: Cache): Promise<boolean> {
+  if (streamingCachePut !== null) return streamingCachePut;
+  const probeKey = '__stream_probe__';
+  try {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]));
+        controller.close();
+      },
+    });
+    await cache.put(probeKey, new Response(stream));
+    await cache.delete(probeKey);
+    streamingCachePut = true;
+  } catch {
+    streamingCachePut = false;
+  }
+  return streamingCachePut;
+}
+
+/**
+ * دریافت فایل به‌صورت قطعه‌قطعه در حافظه، با تایم‌اوت اتصال و تایم‌اوت بی‌کاری و امکان لغو.
+ */
+async function downloadToChunks(
+  url: string,
+  onChunk: (bytes: number, expectedBytes: number) => void,
+  shouldCancel?: () => boolean,
+  connectTimeoutMs = 12000,
+  idleTimeoutMs = 20000
+): Promise<{ chunks: Uint8Array[]; contentLength: string | null }> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+  };
+  const disarm = () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  };
+
+  arm(connectTimeoutMs);
+  try {
+    const response = await fetch(url, { mode: 'cors', signal: controller.signal });
+    disarm();
+    if ((!response.ok && response.status !== 0) || !response.body) {
+      controller.abort();
+      return { chunks: [], contentLength: null };
+    }
+    const contentLength = response.headers.get('Content-Length');
+    const expected = Number(contentLength ?? 0);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      arm(idleTimeoutMs);
+      const { done, value } = await reader.read();
+      disarm();
+      if (done) break;
+      if (shouldCancel?.()) throw new Error('دانلود لغو شد');
+      onChunk(value.byteLength, expected);
+      chunks.push(value);
+    }
+    return { chunks, contentLength };
+  } finally {
+    disarm();
+  }
+}
+
+/**
+ * دانلود فایل کامل سوره برای قاریانی که فایل جداگانهٔ هر آیه ندارند.
+ * فایل با کلید «آدرس اصلی» در کش ذخیره می‌شود (چه مستقیم و چه از طریق پروکسی دانلود شده باشد).
+ */
+async function downloadSurahLevelAudio(
+  reciterId: ReciterId,
+  surahId: number,
+  cache: Cache,
+  onProgress?: (current: number, total: number, verseNumber: number) => void,
+  shouldCancel?: () => boolean
+): Promise<{ downloadedVerses: number; failedVerses: number[]; sourcesUsed: string[]; error?: string }> {
+  const total = estimateSurahVerses(surahId);
+  const sources = getSourcesForReciter(reciterId);
+  const segment = await loadSurahSegments(reciterId, surahId);
+  const allVerses = Array.from({ length: total }, (_, i) => i + 1);
+  onProgress?.(0, total, 1);
+
+  // ۱. فایل کامل سوره قبلاً با همین اندازه در کش موجود است
+  for (const src of sources) {
+    const url = src.buildUrl(surahId, 1);
+    if (!url) continue;
+    const match = await cache.match(url);
+    if (!match) continue;
+    const size = (await match.blob()).size;
+    if (segment?.size && size !== segment.size) continue;
+    await upsertRecord(reciterId, surahId, total, total, [src.name]);
+    onProgress?.(total, total, total);
+    return { downloadedVerses: total, failedVerses: [], sourcesUsed: [src.name] };
+  }
+
+  // ۲. دانلود جریانی: ابتدا مستقیم و در صورت شکست از طریق پروکسی سرور برنامه
+  let lastError = '';
+  for (const src of sources) {
+    const rawUrl = src.buildUrl(surahId, 1);
+    if (!rawUrl) continue;
+    for (const routeUrl of [rawUrl, getProxiedAudioUrl(rawUrl)]) {
+      if (shouldCancel?.()) {
+        return { downloadedVerses: 0, failedVerses: allVerses, sourcesUsed: [] };
+      }
+      let received = 0;
+      const onChunk = (bytes: number, expected: number) => {
+        received += bytes;
+        if (expected > 0) {
+          onProgress?.(Math.min(total - 1, Math.floor((total * received) / expected)), total, 1);
+        }
+      };
+      try {
+        let expected = 0;
+        if (await supportsStreamingCachePut(cache)) {
+          const response = await fetchStreamWithIdleTimeout(routeUrl, onChunk, shouldCancel);
+          if (!response.ok && response.status !== 0) {
+            lastError = `پاسخ نامعتبر سرور (کد ${response.status})`;
+            continue;
+          }
+          expected = Number(response.headers.get('Content-Length') ?? 0);
+          if (segment?.size && expected && expected !== segment.size) {
+            lastError = 'فایل صوتی روی سرور با فایلی که زمان‌بندی آیه‌ها برایش ساخته شده یکسان نیست؛ دانلود آفلاین این سوره ممکن نیست.';
+            continue;
+          }
+          await cache.put(rawUrl, response);
+        } else {
+          const { chunks, contentLength } = await downloadToChunks(routeUrl, onChunk, shouldCancel);
+          const blob = new Blob(chunks as BlobPart[], { type: 'audio/mpeg' });
+          if (chunks.length === 0 || blob.size === 0) {
+            lastError = 'پاسخ نامعتبر سرور یا قطع ارتباط در حین دانلود';
+            continue;
+          }
+          expected = Number(contentLength ?? 0);
+          if (segment?.size && expected && expected !== segment.size) {
+            lastError = 'فایل صوتی روی سرور با فایلی که زمان‌بندی آیه‌ها برایش ساخته شده یکسان نیست؛ دانلود آفلاین این سوره ممکن نیست.';
+            continue;
+          }
+          await cache.put(
+            rawUrl,
+            new Response(blob, {
+              status: 200,
+              statusText: 'OK',
+              headers: {
+                'Content-Type': 'audio/mpeg',
+                'Content-Length': String(blob.size),
+                'Accept-Ranges': 'bytes',
+              },
+            })
+          );
+        }
+
+        const stored = await cache.match(rawUrl);
+        const storedSize = stored ? (await stored.blob()).size : 0;
+        if (storedSize === 0 || (segment?.size && storedSize !== segment.size)) {
+          await cache.delete(rawUrl).catch(() => undefined);
+          lastError = 'فایل صوتی کامل دریافت نشد یا با زمان‌بندی موجود هم‌خوانی ندارد.';
+          continue;
+        }
+
+        await upsertRecord(reciterId, surahId, total, total, [src.name]);
+        onProgress?.(total, total, total);
+        return { downloadedVerses: total, failedVerses: [], sourcesUsed: [src.name] };
+      } catch (err) {
+        await cache.delete(rawUrl).catch(() => undefined);
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  await upsertRecord(reciterId, surahId, total, 0, []);
+  return { downloadedVerses: 0, failedVerses: allVerses, sourcesUsed: [], error: lastError || undefined };
+}
+
+/**
+ * بازیابی فایل کامل سوره از کش آفلاین (ویژهٔ قاریانی که منبعشان «فایل کامل سوره» است).
+ */
+export async function getCachedSurahAudio(
+  reciterId: ReciterId,
+  surahId: number
+): Promise<{ blob: Blob; sourceIndex: number } | null> {
+  if (!getAudioCacheServerAvailable()) return null;
+  try {
+    const cache = await getAudioCache();
+    if (!cache) return null;
+    const sources = getSourcesForReciter(reciterId);
+    for (let i = 0; i < sources.length; i++) {
+      if (!isSurahLevelSource(sources[i])) continue;
+      const url = sources[i].buildUrl(surahId, 1);
+      if (!url) continue;
+      const match = await cache.match(url);
+      if (!match) continue;
+      const blob = await match.blob();
+      if (blob.size > 0) return { blob, sourceIndex: i };
+    }
+  } catch (err) {
+    console.warn('Error reading surah audio from cache:', err);
+  }
+  return null;
+}
+
+/**
  * بازیابی آدرس Blob فایل صوتی ذخیره‌شده در کش برای یک آیه و قاری خاص.
  * تمام سورس‌های قاری را بررسی می‌کند (به‌ویژه سورس ۰ که در دانلود آفلاین استفاده می‌شود).
  */
@@ -347,6 +646,7 @@ export async function getCachedAudioBlobUrl(
       sudais: ['sudais', 'Abdurrahmaan_As-Sudais_64kbps'],
       shuraim: ['shuraym', 'shuraim', 'Saood_ash-Shuraym_64kbps'],
       mustafa_ismail: ['mustafaismail', 'mustafa_ismail', 'Mustafa_Ismail_48kbps'],
+      faqih: ['faqih', 'muhammad-faqih'],
     };
 
     const searchMarkers = reciterFolderMap[reciterId] || [reciterId];

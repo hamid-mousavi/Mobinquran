@@ -16,6 +16,7 @@ import {
   estimateSurahAudioBytes,
 } from '../services/audioCacheService';
 import { getAudioErrorLog, clearAudioErrorLog, describeAudioError } from '../services/audioErrorLog';
+import { hasSurahSegments, loadSurahSegmentsDataset } from '../services/surahAudio';
 import { toPersianDigits } from '../utils/textNormalization';
 
 interface OfflineDownloadModalProps {
@@ -65,6 +66,8 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
   const [audioProgress, setAudioProgress] = useState({ current: 0, total: 0 });
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const cancelAudioDownloadRef = useRef(false);
+  // اندازهٔ واقعی فایل کامل سوره‌ها (برای قاریانی که فایل آیه‌به‌آیه ندارند)
+  const [surahSizes, setSurahSizes] = useState<Record<number, number>>({});
 
   // ——— گزارش خطاهای صوتی (P5-T5) ———
   const [audioErrors, setAudioErrors] = useState<AudioErrorLogEntry[]>([]);
@@ -84,6 +87,36 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
     } catch (err) {
       console.error('Error checking db cache:', err);
     }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasSurahSegments(audioReciterId)) {
+      setSurahSizes({});
+      return;
+    }
+    loadSurahSegmentsDataset(audioReciterId).then((dataset) => {
+      if (cancelled) return;
+      const sizes: Record<number, number> = {};
+      for (const [id, segment] of Object.entries(dataset?.surahs ?? {})) {
+        sizes[Number(id)] = segment.size;
+      }
+      setSurahSizes(sizes);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [audioReciterId]);
+
+  /** برآورد حجم یک سوره: اندازهٔ واقعی فایل سوره در صورت وجود، وگرنه برآورد ~۵۵ کیلوبایت به‌ازای هر آیه */
+  const estimateBytes = (reciterId: ReciterId, surahId: number): number =>
+    surahSizes[surahId] ?? estimateSurahAudioBytes(reciterId, surahId);
+
+  /** برچسب حجم بسته‌ها: مجموع اندازه‌های واقعی در صورت وجود، وگرنه برآورد قبلی */
+  const packageSizeLabel = (surahIds: number[], fallback: string): string => {
+    if (Object.keys(surahSizes).length === 0) return fallback;
+    const total = surahIds.reduce((sum, id) => sum + (surahSizes[id] ?? 0), 0);
+    return total > 0 ? `~${formatBytes(total)}` : fallback;
   };
 
   const refreshAudioStatus = async () => {
@@ -182,7 +215,7 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
     // بررسی سقف فضای نرم قبل از دانلود (برآورد ~55KB/آیه)
     const status = await getAudioCacheStatus();
     for (const id of surahIds) {
-      if (status.totalBytes + estimateSurahAudioBytes(reciterId, id) > status.softLimitBytes) {
+      if (status.totalBytes + estimateBytes(reciterId, id) > status.softLimitBytes) {
         setAudioNotice('ظرفیت کش صوتی به سقف نزدیک است؛ ابتدا سوره‌های قبلی را حذف کنید.');
         setIsAudioDownloading(false);
         return;
@@ -191,6 +224,7 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
 
     let done = 0;
     let totalFailedVersesCount = 0;
+    let lastErrorDetail = '';
     for (const id of surahIds) {
       if (cancelAudioDownloadRef.current) break;
       const already = await isSurahAudioCached(reciterId, id);
@@ -209,9 +243,11 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
         if (res.failedVerses.length > 0) {
           totalFailedVersesCount += res.failedVerses.length;
         }
+        if (res.error) lastErrorDetail = res.error;
       } catch (err) {
         console.error(`Audio download failed for surah ${id}:`, err);
         totalFailedVersesCount += 1;
+        lastErrorDetail = err instanceof Error ? err.message : String(err);
       }
       done++;
       setAudioProgress({ current: done, total: surahIds.length });
@@ -223,7 +259,9 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
     if (cancelAudioDownloadRef.current) {
       setAudioNotice('دانلود صوت متوقف شد. سورهٔ ناقص دوباره دانلود می‌شود.');
     } else if (totalFailedVersesCount > 0) {
-      setAudioNotice(`${label} دانلود شد، اما ${toPersianDigits(totalFailedVersesCount)} آیه با خطا مواجه شد. لطفاً مجدداً دانلود را بزنید.`);
+      setAudioNotice(
+        `${label} دانلود شد، اما ${toPersianDigits(totalFailedVersesCount)} آیه با خطا مواجه شد. لطفاً مجدداً دانلود را بزنید.${lastErrorDetail ? ` (${lastErrorDetail})` : ''}`
+      );
     } else {
       const reciterName = RECITER_NAMES[reciterId]?.name || '';
       setAudioNotice(`${label} با صدای «${reciterName}» با موفقیت برای پخش بدون اینترنت ذخیره شد.`);
@@ -234,7 +272,7 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
     ? Math.round((downloadProgress.current / downloadProgress.total) * 100)
     : 0;
 
-  const currentSurahEstBytes = currentSurahId ? estimateSurahAudioBytes(audioReciterId, currentSurahId) : 0;
+  const currentSurahEstBytes = currentSurahId ? estimateBytes(audioReciterId, currentSurahId) : 0;
   const currentSurahMeta = currentSurahId ? ALL_SURAHS.find((s) => s.id === currentSurahId) : null;
 
   return (
@@ -432,7 +470,9 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
                         <Download className="w-4 h-4" />
                         صوت جزء ۳۰ (عمّ جزء)
                       </span>
-                      <span className="text-[10px] opacity-90">~۲۵ مگابایت</span>
+                      <span className="text-[10px] opacity-90">
+                        {packageSizeLabel(Array.from({ length: 37 }, (_, i) => 78 + i), '~۲۵ مگابایت')}
+                      </span>
                     </button>
 
                     <button
@@ -447,7 +487,9 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
                         <Download className="w-4 h-4" />
                         سوره‌های پرفضیلت (۷ سوره)
                       </span>
-                      <span className="text-[10px] opacity-90">~۳۰ مگابایت</span>
+                      <span className="text-[10px] opacity-90">
+                        {packageSizeLabel([36, 55, 56, 67, 18, 76, 62], '~۳۰ مگابایت')}
+                      </span>
                     </button>
 
                     <button
@@ -464,7 +506,9 @@ export const OfflineDownloadModal: React.FC<OfflineDownloadModalProps> = ({
                         <Download className="w-4 h-4" />
                         کل قرآن (۱۱۴ سوره)
                       </span>
-                      <span className="text-[10px] opacity-90">~۱.۲ گیگابایت</span>
+                      <span className="text-[10px] opacity-90">
+                        {packageSizeLabel(Array.from({ length: 114 }, (_, i) => i + 1), '~۱.۲ گیگابایت')}
+                      </span>
                     </button>
                   </div>
                 </div>

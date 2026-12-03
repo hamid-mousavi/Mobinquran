@@ -22,7 +22,7 @@ import {
   Shuffle,
 } from 'lucide-react';
 import { Surah, Verse, AppSettings } from '../types';
-import { ReciterId, RECITER_NAMES, getAudioSourceUrl } from '../services/audioSources';
+import { ReciterId, RECITER_NAMES, PER_AYAH_RECITER_IDS, getAudioSourceUrl } from '../services/audioSources';
 import { getArabicFontFamily } from '../utils/fontHelper';
 import { toPersianDigits } from '../utils/textNormalization';
 import { QuranicCard } from './QuranicOrnament';
@@ -851,6 +851,7 @@ export const MemorizationPage: React.FC<MemorizationPageProps> = ({
               onSelect={(id) => setReciterId(id)}
               darkMode={darkMode}
               label="قاری ترتیل آموزشی:"
+              reciterIds={PER_AYAH_RECITER_IDS}
             />
           </div>
 

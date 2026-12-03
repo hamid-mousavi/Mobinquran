@@ -13,7 +13,8 @@ export type ReciterId =
   | 'hudhaify'
   | 'sudais'
   | 'shuraim'
-  | 'mustafa_ismail';
+  | 'mustafa_ismail'
+  | 'faqih';
 
 export const RECITER_NAMES: Record<ReciterId, { name: string; shortName: string; title: string }> = {
   parhizgar: { name: 'استاد شهریار پرهیزگار', shortName: 'پرهیزگار', title: 'ترتیل آموزشی و تجوید دقیق' },
@@ -28,6 +29,7 @@ export const RECITER_NAMES: Record<ReciterId, { name: string; shortName: string;
   sudais: { name: 'شیخ عبدالرحمن السدیس', shortName: 'السدیس', title: 'امام مسجد الحرام و ترتیل پرشور' },
   shuraim: { name: 'شیخ سعود الشریم', shortName: 'الشریم', title: 'ترتیل ماندگار و لحن حجازی' },
   mustafa_ismail: { name: 'استاد مصطفی اسماعیل', shortName: 'مصطفی اسماعیل', title: 'اکبر القراء مصر و الحان ملکوتی' },
+  faqih: { name: 'شیخ محمد الفقیه', shortName: 'الفقیه', title: 'ترتیل یمنی به روایت حفص از عاصم' },
 };
 
 /**
@@ -38,8 +40,13 @@ export interface AudioSource {
   reciterId: ReciterId;
   /** نام منبع جهت نمایش صادقانه در رابط کاربری و صفحه 'منابع و مجوزها' */
   name: string;
-  host: 'everyayah' | 'islamicNetwork' | 'maqra';
+  host: 'everyayah' | 'islamicNetwork' | 'maqra' | 'mp3quran';
   format: 'mp3';
+  /**
+   * 'ayah' (پیش‌فرض): هر آیه یک فایل مستقل دارد.
+   * 'surah': تنها یک فایل برای کل سوره موجود است و آیه‌ها با نقاط برش (src/services/surahAudio.ts) جدا می‌شوند.
+   */
+  granularity?: 'ayah' | 'surah';
   bitrate: number;
   /** الگوی ساخت URL؛ می‌تواند null باشد اگر منبع برای این آیه در دسترس نیست */
   buildUrl: (surahId: number, verseNumber: number) => string | null;
@@ -81,6 +88,10 @@ const buildIslamicNetworkUrl = (
 
 const buildMaqraUrl = (huggingFacePath: string, surahId: number, verseNumber: number) =>
   `https://huggingface.co/datasets/maqra-project/${huggingFacePath}/resolve/main/${padVerseKey(surahId, verseNumber)}.mp3`;
+
+/** mp3quran.net: یک فایل MP3 برای کل سوره (نام فایل سه‌رقمی) */
+const buildMp3QuranSurahUrl = (readFolder: string, surahId: number) =>
+  `https://cdn.mp3quran.net/audio/${readFolder}/${String(surahId).padStart(3, '0')}.mp3`;
 
 /**
  * آیات غایب در Menshawi_32kbps on everyayah — استخراج‌شده از 000_unverified_checksum.md5
@@ -138,6 +149,12 @@ const maqraLicenseNote =
 
 const islamicNetworkLicenseNote =
   'CDN متعلق به alquran.cloud (Islamic Network)؛ بسته‌های صوتی هر قاری به‌صورت عمومی سرو می‌شوند. در صفحه منابع و مجوزها انتساب کامل درج می‌شود.';
+
+const mp3QuranLicenseNote =
+  'فایل‌های صوتی mp3quran.net به‌صورت عمومی برای دانلود و پخش عرضه می‌شوند؛ شرایط استفادهٔ صریحی از سوی این پایگاه اعلام نشده است. در صفحه منابع و مجوزها انتساب کامل درج می‌شود.';
+
+const faqihTimingNote =
+  'نقاط برش آیه‌ها و زمان‌بندی واژه‌ها از مخزن ayah-studio (بدون مجوز اعلام‌شده) گرفته شده و با فایل صوتی mp3quran.net هم‌تراز شده است.';
 
 export const RECITER_SOURCES: Record<ReciterId, AudioSource[]> = {
   parhizgar: [
@@ -475,7 +492,31 @@ export const RECITER_SOURCES: Record<ReciterId, AudioSource[]> = {
       priority: 1,
     },
   ],
+  faqih: [
+    {
+      reciterId: 'faqih',
+      name: 'mp3quran.net (muhammad-faqih — فایل کامل سوره)',
+      host: 'mp3quran',
+      format: 'mp3',
+      // میانگین محاسبه‌شده از اندازهٔ فایل‌ها و طول تلاوت (۱۲۸ تا ۲۷۱ کیلوبیت بر ثانیه)
+      bitrate: 217,
+      granularity: 'surah',
+      buildUrl: (s) => buildMp3QuranSurahUrl('muhammad-faqih/r1', s),
+      license: `${mp3QuranLicenseNote} ${faqihTimingNote}`,
+      attribution: 'شیخ محمد الفقیه — mp3quran.net (زمان‌بندی: ayah-studio)',
+      priority: 0,
+    },
+  ],
 };
+
+/**
+ * قاریانی که برای هر آیه فایل مستقل دارند.
+ * بخش‌هایی که خودشان یک آیه را مستقیماً با <audio> پخش می‌کنند (حفظ، آزمون، مباحثهٔ صوتی) فقط این فهرست را
+ * نشان می‌دهند؛ قاریان «فایل کامل سوره» تنها در پلیر اصلی و دانلود آفلاین (با نقاط برش) پشتیبانی می‌شوند.
+ */
+export const PER_AYAH_RECITER_IDS: ReciterId[] = (Object.keys(RECITER_NAMES) as ReciterId[]).filter((id) =>
+  RECITER_SOURCES[id].every((source) => source.granularity !== 'surah')
+);
 
 /**
  * ترتیب fallback برای یک قاری (مرتب بر اساس priority صعودی).
@@ -484,8 +525,9 @@ export const getSourcesForReciter = (reciterId: ReciterId): AudioSource[] =>
   [...RECITER_SOURCES[reciterId]].sort((a, b) => a.priority - b.priority);
 
 /**
- * ساخت URL برای یک قاری/آیه از منبع با ایندکس مشخص.
- * اگر buildUrl برای آن آیه مقدار null بدهد (مثل آیه غایب منشاوی) null برگردانده می‌شود.
+ * ساخت URL فایل مستقل یک آیه برای یک قاری از منبع با ایندکس مشخص.
+ * اگر buildUrl برای آن آیه مقدار null بدهد (مثل آیه غایب منشاوی) یا منبع از نوع «فایل کامل سوره» باشد
+ * (فایل مستقل آیه وجود ندارد؛ پخش آن فقط از مسیر surahAudioPlayback ممکن است) null برگردانده می‌شود.
  */
 export const getAudioSourceUrl = (
   reciterId: ReciterId,
@@ -495,6 +537,7 @@ export const getAudioSourceUrl = (
 ): string | null => {
   const sources = getSourcesForReciter(reciterId);
   if (sourceIndex < 0 || sourceIndex >= sources.length) return null;
+  if (sources[sourceIndex].granularity === 'surah') return null;
   return sources[sourceIndex].buildUrl(surahId, verseNumber);
 };
 
@@ -524,19 +567,23 @@ export const resolveAudioSource = (
   const sources = getSourcesForReciter(reciterId);
   const preferred = Math.max(0, Math.min(startIndex, sources.length - 1));
 
+  // منابع «فایل کامل سوره» فایل مستقل آیه ندارند و از این مسیر کنار گذاشته می‌شوند
+  const perAyah = sources.filter((source) => source.granularity !== 'surah');
+  const start = perAyah.findIndex((source) => source === sources[preferred]);
+
   // اولویت ۱: شروع از ایندکس انتخابی
-  for (let i = preferred; i < sources.length; i++) {
-    const url = sources[i].buildUrl(surahId, verseNumber);
+  for (let i = Math.max(0, start); i < perAyah.length; i++) {
+    const url = perAyah[i].buildUrl(surahId, verseNumber);
     if (url) {
-      return { url, sourceIndex: i, source: sources[i] };
+      return { url, sourceIndex: sources.indexOf(perAyah[i]), source: perAyah[i] };
     }
   }
 
   // اولویت ۲: اگر از ایندکس‌های بالاتر چیزی پیدا نشد، بررسی ایندکس‌های قبل از preferred
-  for (let i = 0; i < preferred; i++) {
-    const url = sources[i].buildUrl(surahId, verseNumber);
+  for (let i = 0; i < Math.max(0, start); i++) {
+    const url = perAyah[i].buildUrl(surahId, verseNumber);
     if (url) {
-      return { url, sourceIndex: i, source: sources[i] };
+      return { url, sourceIndex: sources.indexOf(perAyah[i]), source: perAyah[i] };
     }
   }
 

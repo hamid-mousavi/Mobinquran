@@ -30,6 +30,7 @@ import { Surah, Verse } from '../types';
 import {
   ReciterId,
   RECITER_NAMES,
+  PER_AYAH_RECITER_IDS,
   resolveAudioSource,
   getProxiedAudioUrl,
 } from '../services/audioSources';
@@ -1300,7 +1301,7 @@ export const VoiceDiscussionStudio: React.FC<VoiceDiscussionStudioProps> = ({
                 onChange={(e) => setSelectedReciterId(e.target.value as ReciterId)}
                 className="w-full p-2.5 rounded-xl border border-stone-200 dark:border-slate-700 bg-stone-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100"
               >
-                {(Object.keys(RECITER_NAMES) as ReciterId[]).map((id) => (
+                {PER_AYAH_RECITER_IDS.map((id) => (
                   <option key={id} value={id}>
                     {RECITER_NAMES[id].name} ({RECITER_NAMES[id].title})
                   </option>
