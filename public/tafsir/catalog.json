@@ -1,0 +1,104 @@
+{
+  "format": "mobin-tafsir-catalog",
+  "formatVersion": 1,
+  "generatedAt": "2026-12-04",
+  "packs": [
+    {
+      "id": "mizan-fa",
+      "version": 1,
+      "title": "تفسیر المیزان (ترجمهٔ فارسی)",
+      "shortTitle": "المیزان",
+      "author": "سید محمدحسین طباطبایی",
+      "translator": "سید محمدباقر موسوی همدانی",
+      "language": "fa",
+      "languageLabel": "فارسی",
+      "description": "تفسیر فلسفی و جامع علامه طباطبایی با روش «قرآن به قرآن»؛ ترجمهٔ فارسی در ۲۰ جلد.",
+      "file": "/tafsir/mizan-fa-v1.json.gz",
+      "downloadBytes": 10136270,
+      "textBytes": 41064270,
+      "textChars": 23009660,
+      "passageCount": 594,
+      "ayahCount": 6236,
+      "contentSha256": "8b71da45f70e8a732fd1e7faf92884aa13af725621fb48c94d53075d1488a64c",
+      "license": {
+        "code": "CC BY-ND 4.0",
+        "name": "Creative Commons Attribution-NoDerivatives 4.0 International",
+        "url": "https://creativecommons.org/licenses/by-nd/4.0/",
+        "copyright": "© 2025 Furqan Apps"
+      },
+      "source": {
+        "repository": "app-furqan/quran-app-data",
+        "commit": "496a689fa8b5c0e082352022d0ad206e0c2801a9",
+        "archive": "data/tafsir_almizan_fa.db.tar.xz",
+        "archiveSha256": "3f9176cc6c6ed3a9f474cfb625b496052c199898dfc7d54906ebc73f7a07daec",
+        "url": "https://github.com/app-furqan/quran-app-data/tree/496a689fa8b5c0e082352022d0ad206e0c2801a9/data"
+      },
+      "changes": "متن تفسیر بدون هیچ‌گونه تغییر (حرف‌به‌حرف) از پایگاه دادهٔ منبع استخراج و تنها در قالب JSON فشرده بسته‌بندی شده است؛ هیچ واژه‌ای حذف، افزوده یا جایگزین نشده است.",
+      "provenanceNote": "نسخهٔ چاپی یا ناشرِ متن در مخزن منبع ذکر نشده است؛ برای ارجاع دقیق به منبع چاپی، به نسخهٔ منتشرشدهٔ کتاب مراجعه شود."
+    },
+    {
+      "id": "noor-fa",
+      "version": 1,
+      "title": "تفسیر نور",
+      "shortTitle": "نور",
+      "author": "محسن قرائتی",
+      "language": "fa",
+      "languageLabel": "فارسی",
+      "description": "تفسیر موضوعی و روان با بخش‌های «نکته‌ها» و «پیام‌ها» برای هر آیه.",
+      "file": "/tafsir/noor-fa-v1.json.gz",
+      "downloadBytes": 3545682,
+      "textBytes": 12876101,
+      "textChars": 7272152,
+      "passageCount": 3908,
+      "ayahCount": 6236,
+      "contentSha256": "cc64e360955a695a9a502f4eb8a79af8bcd5bb8dacf550de61af630926a9d324",
+      "license": {
+        "code": "CC BY-ND 4.0",
+        "name": "Creative Commons Attribution-NoDerivatives 4.0 International",
+        "url": "https://creativecommons.org/licenses/by-nd/4.0/",
+        "copyright": "© 2025 Furqan Apps"
+      },
+      "source": {
+        "repository": "app-furqan/quran-app-data",
+        "commit": "496a689fa8b5c0e082352022d0ad206e0c2801a9",
+        "archive": "data/tafsir-noor.tar.xz",
+        "archiveSha256": "2efaf628872494a23ef2842d9e66fe6ee5770254ea952ecadab3bdf9e69e8948",
+        "url": "https://github.com/app-furqan/quran-app-data/tree/496a689fa8b5c0e082352022d0ad206e0c2801a9/data"
+      },
+      "changes": "متن تفسیر بدون هیچ‌گونه تغییر (حرف‌به‌حرف) از پایگاه دادهٔ منبع استخراج و تنها در قالب JSON فشرده بسته‌بندی شده است؛ هیچ واژه‌ای حذف، افزوده یا جایگزین نشده است.",
+      "provenanceNote": "نسخهٔ چاپی یا ناشرِ متن در مخزن منبع ذکر نشده است؛ برای ارجاع دقیق به منبع چاپی، به نسخهٔ منتشرشدهٔ کتاب مراجعه شود."
+    },
+    {
+      "id": "nemouneh-fa",
+      "version": 1,
+      "title": "تفسیر نمونه",
+      "shortTitle": "نمونه",
+      "author": "ناصر مکارم شیرازی و همکاران",
+      "language": "fa",
+      "languageLabel": "فارسی",
+      "description": "تفسیر اجتماعی و کاربردی قرآن با زبان روز و پانویس‌های ارجاع به منابع.",
+      "file": "/tafsir/nemouneh-fa-v1.json.gz",
+      "downloadBytes": 7861023,
+      "textBytes": 30489238,
+      "textChars": 17274037,
+      "passageCount": 1743,
+      "ayahCount": 6236,
+      "contentSha256": "c4b98b1a925ae7a760bfcbd8ba102a12157d7454c80b88a68240d572b6c90751",
+      "license": {
+        "code": "CC BY-ND 4.0",
+        "name": "Creative Commons Attribution-NoDerivatives 4.0 International",
+        "url": "https://creativecommons.org/licenses/by-nd/4.0/",
+        "copyright": "© 2025 Furqan Apps"
+      },
+      "source": {
+        "repository": "app-furqan/quran-app-data",
+        "commit": "496a689fa8b5c0e082352022d0ad206e0c2801a9",
+        "archive": "data/tafsir_nemouneh_fa_en_ur.tar.xz",
+        "archiveSha256": "abdd37f09340796d0635c0deb0a4ffff9bb34095fe424122e93430bb9da6a27c",
+        "url": "https://github.com/app-furqan/quran-app-data/tree/496a689fa8b5c0e082352022d0ad206e0c2801a9/data"
+      },
+      "changes": "متن تفسیر بدون هیچ‌گونه تغییر (حرف‌به‌حرف) از پایگاه دادهٔ منبع استخراج و تنها در قالب JSON فشرده بسته‌بندی شده است؛ هیچ واژه‌ای حذف، افزوده یا جایگزین نشده است.",
+      "provenanceNote": "نسخهٔ چاپی یا ناشرِ متن در مخزن منبع ذکر نشده است؛ برای ارجاع دقیق به منبع چاپی، به نسخهٔ منتشرشدهٔ کتاب مراجعه شود."
+    }
+  ]
+}

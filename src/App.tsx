@@ -106,6 +106,7 @@ export default function App() {
   const [isSurahModalOpen, setIsSurahModalOpen] = useState(false);
   const [surahModalInitialTab, setSurahModalInitialTab] = useState<'surahs' | 'juz'>('surahs');
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [offlineFocusTafsir, setOfflineFocusTafsir] = useState(false);
   const [isVerseDetailOpen, setIsVerseDetailOpen] = useState(false);
   const [selectedVerseForDetail, setSelectedVerseForDetail] = useState<Verse | null>(null);
 
@@ -325,8 +326,9 @@ export default function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   };
 
-  const handleOpenOffline = () => {
+  const handleOpenOffline = (focusTafsir = false) => {
     setPreviousPage(activePage === 'home' ? 'home' : 'reader');
+    setOfflineFocusTafsir(focusTafsir);
     setActivePage('offline');
   };
 
@@ -831,7 +833,7 @@ export default function App() {
           onOpenStories={handleOpenStories}
           onOpenAI={(verse) => handleOpenAI(verse)}
           onOpenMemorization={handleOpenMemorization}
-          onOpenOfflineDownloads={handleOpenOffline}
+          onOpenOfflineDownloads={() => handleOpenOffline()}
           onOpenSettings={() => setIsSettingsModalOpen(true)}
           onOpenAbout={() => setIsAboutModalOpen(true)}
           onOpenMenu={() => setIsMoreMenuOpen(true)}
@@ -921,7 +923,11 @@ export default function App() {
         <Suspense fallback={<PageLoadingFallback />}>
           <OfflinePage
             darkMode={settings.darkMode}
-            onBack={handleBackToPrevious}
+            onBack={() => {
+              setOfflineFocusTafsir(false);
+              handleBackToPrevious();
+            }}
+            focusTafsir={offlineFocusTafsir}
           />
         </Suspense>
       ) : isLayoutPrototype ? (
@@ -1072,6 +1078,11 @@ export default function App() {
               handleOpenAI(verse);
             }}
             onSaveNote={handleSaveNote}
+            onOpenTafsirDownloads={() => {
+              setIsVerseDetailOpen(false);
+              setSelectedVerseForDetail(null);
+              handleOpenOffline(true);
+            }}
           />
         )}
 
