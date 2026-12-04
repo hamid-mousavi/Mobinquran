@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { X, BookOpen, Layers, Bookmark, Sparkles, Copy, Check, Save } from 'lucide-react';
+import { X, BookOpen, Layers, Bookmark, Sparkles, Copy, Check, Save, Download, ExternalLink, Loader2 } from 'lucide-react';
 import { Verse, Surah, ArabicFont } from '../types';
 import { getArabicFontFamily } from '../utils/fontHelper';
 import { toPersianDigits } from '../utils/textNormalization';
 import { useModalA11y } from '../hooks/useModalA11y';
 import { QuranService } from '../services/quranService';
+import { TafsirContent } from './TafsirContent';
+import { appStorage, STORAGE_KEYS } from '../services/storage/appStorage';
+import { getInstalledTafsirPacks, getTafsirPassage, loadTafsirCatalog } from '../services/tafsir/tafsirPackService';
+import type { TafsirCatalogEntry, TafsirPassageRecord } from '../services/tafsir/tafsirTypes';
 
 interface VerseDetailModalProps {
   isOpen: boolean;
@@ -15,6 +19,8 @@ interface VerseDetailModalProps {
   arabicFont?: ArabicFont;
   onOpenAIForVerse: (verse: Verse) => void;
   onSaveNote: (surahId: number, verseNumber: number, note: string) => void;
+  /** بازکردن صفحهٔ دانلود آفلاین روی بخش «تفسیرهای آفلاین». */
+  onOpenTafsirDownloads?: () => void;
 }
 
 export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
@@ -26,6 +32,7 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
   arabicFont,
   onOpenAIForVerse,
   onSaveNote,
+  onOpenTafsirDownloads,
 }) => {
   const modalRef = useModalA11y<HTMLDivElement>({ isOpen, onClose });
   const [activeTab, setActiveTab] = useState<'tafsir' | 'translations' | 'grammar' | 'note'>('tafsir');
@@ -58,6 +65,77 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
       isCancelled = true;
     };
   }, [isOpen, verse?.verseNumber, currentSurah.id]);
+
+
+  // ——— بسته‌های آفلاین تفسیر (متنِ بدون تغییر، CC BY-ND 4.0) ———
+  const [tafsirCatalog, setTafsirCatalog] = useState<TafsirCatalogEntry[]>([]);
+  const [installedTafsirIds, setInstalledTafsirIds] = useState<Set<string>>(() => new Set());
+  const [isTafsirListLoading, setIsTafsirListLoading] = useState(false);
+  const [selectedTafsirId, setSelectedTafsirId] = useState<string | null>(() =>
+    appStorage.getItem<string>(STORAGE_KEYS.SELECTED_TAFSIR),
+  );
+  const [tafsirPassage, setTafsirPassage] = useState<TafsirPassageRecord | null>(null);
+  const [isTafsirLoading, setIsTafsirLoading] = useState(false);
+
+  // فهرست بسته‌ها و بسته‌های نصب‌شده
+  useEffect(() => {
+    if (!isOpen) return;
+    let isCancelled = false;
+    setIsTafsirListLoading(true);
+    Promise.allSettled([loadTafsirCatalog(), getInstalledTafsirPacks()])
+      .then(([catalogResult, installedResult]) => {
+        if (isCancelled) return;
+        const catalog = catalogResult.status === 'fulfilled' ? catalogResult.value : [];
+        const installed = installedResult.status === 'fulfilled' ? installedResult.value : [];
+        const ids = new Set(installed.map((pack) => pack.id));
+        setTafsirCatalog(catalog);
+        setInstalledTafsirIds(ids);
+        setSelectedTafsirId((prev) => (prev && ids.has(prev) ? prev : installed[0]?.id ?? null));
+      })
+      .finally(() => {
+        if (!isCancelled) setIsTafsirListLoading(false);
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, [isOpen]);
+
+  // متن تفسیرِ آیهٔ جاری از بستهٔ انتخاب‌شده
+  useEffect(() => {
+    if (!isOpen || !verse || !selectedTafsirId || !installedTafsirIds.has(selectedTafsirId)) {
+      setTafsirPassage(null);
+      return;
+    }
+    let isCancelled = false;
+    setIsTafsirLoading(true);
+    getTafsirPassage(selectedTafsirId, currentSurah.id, verse.verseNumber)
+      .then((passage) => {
+        if (!isCancelled) setTafsirPassage(passage);
+      })
+      .catch(() => {
+        if (!isCancelled) setTafsirPassage(null);
+      })
+      .finally(() => {
+        if (!isCancelled) setIsTafsirLoading(false);
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, [isOpen, verse?.verseNumber, currentSurah.id, selectedTafsirId, installedTafsirIds]);
+
+  const handleSelectTafsir = (id: string) => {
+    setSelectedTafsirId(id);
+    appStorage.setItem(STORAGE_KEYS.SELECTED_TAFSIR, id);
+  };
+
+  const installedTafsirs = tafsirCatalog.filter((entry) => installedTafsirIds.has(entry.id));
+  const selectedTafsir = installedTafsirs.find((entry) => entry.id === selectedTafsirId) ?? null;
+  const passageRangeLabel = tafsirPassage
+    ? tafsirPassage.fromVerse === tafsirPassage.toVerse
+      ? `آیهٔ ${toPersianDigits(tafsirPassage.fromVerse)}`
+      : `آیات ${toPersianDigits(tafsirPassage.fromVerse)} تا ${toPersianDigits(tafsirPassage.toVerse)}`
+    : '';
+  const formatDownloadSize = (bytes: number) => `${toPersianDigits((bytes / (1024 * 1024)).toFixed(1))} مگابایت`;
 
   if (!isOpen || !verse) return null;
 
@@ -158,7 +236,7 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            <span>راهنمای تدبّر</span>
+            <span>تفسیر</span>
           </button>
 
           <button
@@ -199,62 +277,116 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
 
         {/* محتوای تب فعال */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {/* تب تفاسیر مستند */}
+          {/* تب تفسیر: متنِ بسته‌های آفلاینِ نصب‌شده */}
           {activeTab === 'tafsir' && (
             <div className="space-y-4">
-              {verse.tafsirNemoneh || verse.tafsirMizan ? (
+              {isTafsirListLoading ? (
+                <div className="p-6 rounded-2xl border border-stone-200 dark:border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>در حال بارگذاری فهرست تفاسیر…</span>
+                </div>
+              ) : installedTafsirs.length > 0 && selectedTafsir ? (
                 <>
-                  {/* تفسیر نمونه */}
-                  {verse.tafsirNemoneh && (
-                    <div className={`p-4 rounded-2xl border space-y-2 ${
-                      darkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-stone-200 shadow-sm'
-                    }`}>
-                      <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-slate-700">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
-                          <h4 className="font-bold text-sm text-teal-700 dark:text-teal-300">
-                            تفسیر نمونه (آیت‌الله العظمی مکارم شیرازی)
-                          </h4>
-                        </div>
+                  {installedTafsirs.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {installedTafsirs.map((entry) => (
                         <button
-                          onClick={() => handleCopyText('nemoneh', verse.tafsirNemoneh || '')}
-                          className="text-slate-400 hover:text-teal-600 p-1 rounded"
-                          title="کپی متن تفسیر"
+                          key={entry.id}
+                          type="button"
+                          onClick={() => handleSelectTafsir(entry.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            entry.id === selectedTafsir.id
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
                         >
-                          {copiedKey === 'nemoneh' ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                          {entry.shortTitle}
                         </button>
-                      </div>
-                      <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300 text-justify">
-                        {verse.tafsirNemoneh}
-                      </p>
+                      ))}
                     </div>
                   )}
 
-                  {/* تفسیر المیزان */}
-                  {verse.tafsirMizan && (
-                    <div className={`p-4 rounded-2xl border space-y-2 ${
-                      darkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-stone-200 shadow-sm'
-                    }`}>
-                      <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-slate-700">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
-                          <h4 className="font-bold text-sm text-amber-700 dark:text-amber-300">
-                            تفسیر المیزان (علامه طباطبایی)
-                          </h4>
+                  <div className={`p-4 rounded-2xl border space-y-3 ${
+                    darkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-stone-200 shadow-sm'
+                  }`}>
+                    <div className="flex items-start justify-between gap-2 border-b pb-2 border-slate-200 dark:border-slate-700">
+                      <div className="space-y-0.5">
+                        <h4 className="font-bold text-sm text-teal-700 dark:text-teal-300">{selectedTafsir.title}</h4>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {selectedTafsir.author}
+                          {selectedTafsir.translator ? ` • ترجمهٔ ${selectedTafsir.translator}` : ''}
+                          {tafsirPassage ? ` • ${passageRangeLabel}` : ''}
                         </div>
-                        <button
-                          onClick={() => handleCopyText('mizan', verse.tafsirMizan || '')}
-                          className="text-slate-400 hover:text-amber-600 p-1 rounded"
-                          title="کپی متن تفسیر"
-                        >
-                          {copiedKey === 'mizan' ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-                        </button>
                       </div>
-                      <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300 text-justify">
-                        {verse.tafsirMizan}
-                      </p>
+                      {tafsirPassage && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(`tafsir-${selectedTafsir.id}`, tafsirPassage.text)}
+                          className="text-slate-400 hover:text-teal-600 p-1 rounded shrink-0 cursor-pointer"
+                          title="کپی متن تفسیر (عیناً مطابق منبع)"
+                        >
+                          {copiedKey === `tafsir-${selectedTafsir.id}` ? (
+                            <Check className="w-4 h-4 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                     </div>
-                  )}
+
+                    {isTafsirLoading ? (
+                      <div className="flex items-center gap-2 text-xs text-slate-500 py-4">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>در حال خواندن متن تفسیر…</span>
+                      </div>
+                    ) : tafsirPassage ? (
+                      <TafsirContent
+                        text={tafsirPassage.text}
+                        darkMode={darkMode}
+                        arabicFont={arabicFont}
+                        focusAyah={verse.verseNumber}
+                      />
+                    ) : (
+                      <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400 py-2">
+                        برای این آیه متنی در این بسته ثبت نشده است.
+                      </p>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1 text-[10.5px] leading-5 text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>منبع: {selectedTafsir.source.repository}</span>
+                        <a
+                          href={selectedTafsir.source.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-teal-700 dark:text-teal-300 underline inline-flex items-center gap-1"
+                        >
+                          <span>مخزن منبع</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={selectedTafsir.license.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-teal-700 dark:text-teal-300 underline inline-flex items-center gap-1"
+                        >
+                          <span>مجوز {selectedTafsir.license.code}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <span>{selectedTafsir.license.copyright}</span>
+                      </div>
+                      <div>{selectedTafsir.changes}</div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onOpenTafsirDownloads}
+                    className="w-full py-2.5 px-4 rounded-xl border border-teal-600/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>مدیریت بسته‌های تفسیر (دانلود یا حذف)</span>
+                  </button>
                 </>
               ) : (
                 <div className={`p-6 rounded-2xl border text-center space-y-3 ${
@@ -264,11 +396,28 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
                     <BookOpen className="w-5 h-5" />
                   </div>
                   <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
-                    محتوای تفسیر در این نسخه موجود نیست
+                    بستهٔ تفسیر آفلاینی نصب نشده است
                   </h4>
                   <p className="text-xs leading-relaxed max-w-md mx-auto text-slate-600 dark:text-slate-400">
-                    متن مستند و کامل تفاسیر المیزان و نمونه برای این آیه در بسته پایه بارگذاری نشده است. برای مطالعه تفاسیر کامل، می‌توانید به پایگاه‌های جامع تفاسیر یا منابع مکتوب معتبر مراجعه فرمایید.
+                    برای مطالعهٔ تفسیر این آیه، یکی از بسته‌های زیر را دانلود کنید. متن تفاسیر بدون هیچ تغییری از منبع بازنشر می‌شود و پس از دانلود، مطالعهٔ آن آفلاین است.
                   </p>
+                  {tafsirCatalog.length > 0 && (
+                    <ul className="text-xs space-y-1 text-slate-600 dark:text-slate-300">
+                      {tafsirCatalog.map((entry) => (
+                        <li key={entry.id}>
+                          <span className="font-bold">{entry.title}</span> — {entry.author} ({formatDownloadSize(entry.downloadBytes)})
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenTafsirDownloads}
+                    className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>مشاهدهٔ فهرست تفاسیر و دانلود بستهٔ آفلاین</span>
+                  </button>
                 </div>
               )}
             </div>

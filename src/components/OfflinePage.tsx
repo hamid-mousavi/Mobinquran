@@ -29,10 +29,13 @@ import {
 import { getStorageStatus, requestStoragePersistence, StorageStatus } from '../services/pwaManager';
 import { toPersianDigits } from '../utils/textNormalization';
 import { QuranicCard } from './QuranicOrnament';
+import { TafsirDownloadList } from './TafsirDownloadList';
 
 interface OfflinePageProps {
   darkMode: boolean;
   onBack: () => void;
+  /** پیمایش خودکار به بخش «تفسیرهای آفلاین» (وقتی از تب تفسیرِ جزئیات آیه باز می‌شود). */
+  focusTafsir?: boolean;
 }
 
 const AVAILABLE_RECITERS: { id: ReciterId; name: string; style: string }[] = (
@@ -95,7 +98,7 @@ export const AUDIO_BUNDLES: AudioBundle[] = [
   },
 ];
 
-export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack }) => {
+export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focusTafsir = false }) => {
   const [selectedReciterId, setSelectedReciterId] = useState<ReciterId>(() => {
     try {
       const s = localStorage.getItem('mobin_selected_reciter') || localStorage.getItem('quran_reciter');
@@ -114,6 +117,14 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack }) =>
   const [requestingPersist, setRequestingPersist] = useState(false);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const cancelDownloadRef = useRef(false);
+  const tafsirSectionRef = useRef<HTMLDivElement | null>(null);
+
+  // پیمایش به بخش تفاسیر آفلاین وقتی کاربر از تب «تفسیر» جزئیات آیه به این صفحه می‌آید
+  useEffect(() => {
+    if (focusTafsir) {
+      tafsirSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [focusTafsir]);
 
   const refreshStatus = async () => {
     try {
@@ -433,6 +444,11 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack }) =>
           {noticeMessage}
         </div>
       )}
+
+      {/* تفاسیر آفلاین (دانلود به انتخاب کاربر) */}
+      <div ref={tafsirSectionRef} id="tafsir-packs" className="scroll-mt-4">
+        <TafsirDownloadList darkMode={darkMode} />
+      </div>
 
       {/* بسته‌های پیشنهادی دانلود صوت (درخواست کاربر) */}
       <div className="space-y-3">

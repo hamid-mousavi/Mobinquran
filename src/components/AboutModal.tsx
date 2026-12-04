@@ -532,6 +532,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 </div>
 
                 <div className="p-2.5 rounded-xl border border-stone-100 dark:border-slate-800 bg-stone-50/70 dark:bg-slate-800/40">
+                  <div className="font-bold text-slate-900 dark:text-slate-100">بسته‌های آفلاین تفسیر (المیزان، نور، نمونه)</div>
+                  متن تفاسیر بدون هیچ تغییری از مخزن <a className="text-teal-700 dark:text-teal-300 underline" href="https://github.com/app-furqan/quran-app-data" target="_blank" rel="noreferrer">app-furqan/quran-app-data</a> استخراج شده و تحت مجوز <a className="text-teal-700 dark:text-teal-300 underline" href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank" rel="noreferrer">CC BY-ND 4.0</a> با ذکر منبع بازنشر می‌شود (© 2025 Furqan Apps). نسخهٔ چاپی یا ناشر متن در مخزن منبع ذکر نشده است.
+                </div>
+
+                <div className="p-2.5 rounded-xl border border-stone-100 dark:border-slate-800 bg-stone-50/70 dark:bg-slate-800/40">
                   <div className="font-bold text-slate-900 dark:text-slate-100">قلم‌های نرم‌افزاری</div>
                   فونت‌های وزیرمتن (صابر راستی‌کردار) و قلم قرآنی امیری تحت مجوز آزاد SIL OFL
                 </div>

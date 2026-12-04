@@ -31,6 +31,9 @@ registerRoute(navigationRoute);
 // /api → NetworkOnly (سرور بک‌اند؛ هرگز کش نمی‌شود)
 registerRoute(/^\/api\/.*/i, new NetworkOnly());
 
+// بسته‌های آفلاین تفسیر → NetworkOnly (فایل حجیم پس از دانلود در IndexedDB ذخیره می‌شود، نه در کش سرویس‌ورکر)
+registerRoute(/^\/tafsir\/.*\.json\.gz$/i, new NetworkOnly());
+
 // فونت‌های مصحف QCF4 (۴۷ فایل): فقط با دانلود کاربر در همین کش ذخیره می‌شوند و هرگز حذف خودکار ندارند
 registerRoute(
   /\/fonts\/qcf4\/.*\.woff2$/i,

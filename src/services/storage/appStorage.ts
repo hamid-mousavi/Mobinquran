@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   REVIEW_DECK: 'mobin_leitner_review_deck',
   MEMORIZED_VERSES: 'mobin_memorized_verses',
   MEMORIZATION_SESSIONS: 'mobin_memorization_sessions',
+  SELECTED_TAFSIR: 'mobin_selected_tafsir',
 } as const;
 
 export type StorageKey = typeof STORAGE_KEYS[keyof typeof STORAGE_KEYS] | string;

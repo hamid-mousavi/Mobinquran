@@ -2,6 +2,7 @@ import Dexie, { Table } from 'dexie';
 import { Surah, Verse, UserBookmark, ReadingState, ContentMetadata, KhatmPlan, AudioDownloadRecord, AudioErrorLogEntry, AppSettingsRecord } from '../types';
 import { ALL_SURAHS } from '../data/surahs';
 import type { AyahProgress } from '../services/progress/progressCore';
+import type { InstalledTafsirPack, TafsirPassageRecord } from '../services/tafsir/tafsirTypes';
 
 export class QuranDatabase extends Dexie {
   surahs!: Table<Surah, number>;
@@ -14,6 +15,8 @@ export class QuranDatabase extends Dexie {
   audioErrorLog!: Table<AudioErrorLogEntry, number>;
   appSettings!: Table<AppSettingsRecord, string>;
   ayahProgress!: Table<AyahProgress, string>;
+  tafsirPassages!: Table<TafsirPassageRecord, [string, number, number]>;
+  tafsirPacks!: Table<InstalledTafsirPack, string>;
 
   constructor() {
     super('QuranMobinDB');
@@ -100,6 +103,22 @@ export class QuranDatabase extends Dexie {
       audioErrorLog: '++id, createdAt, reciterId, surahId',
       appSettings: 'key, updatedAt',
       ayahProgress: 'key, surahId, nextReviewDate',
+    });
+
+    // Version 9: بسته‌های آفلاین تفسیر — متنِ بدون تغییر (CC BY-ND 4.0) با کلید ترکیبی برای بازیابی سریع هر آیه
+    this.version(9).stores({
+      surahs: 'id, nameArabic, namePersian, revelationType, juzNumber, startPage',
+      verses: 'id, surahId, [surahId+verseNumber], juzNumber, pageNumber, hizbQuarter',
+      bookmarks: '++id, [surahId+verseNumber], surahId, verseNumber, createdAt',
+      readingState: 'id',
+      contentMetadata: 'id, lastSyncedAt, schemaVersion',
+      khatmPlans: 'id, type, isActive',
+      audioDownloads: 'key, reciterId, surahId, downloadedAt',
+      audioErrorLog: '++id, createdAt, reciterId, surahId',
+      appSettings: 'key, updatedAt',
+      ayahProgress: 'key, surahId, nextReviewDate',
+      tafsirPassages: '[tafsirId+surahId+fromVerse], tafsirId',
+      tafsirPacks: 'id',
     });
   }
 
