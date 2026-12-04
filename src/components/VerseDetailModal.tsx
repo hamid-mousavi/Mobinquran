@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, BookOpen, Layers, Bookmark, Sparkles, Copy, Check, Save, Download, ExternalLink, Loader2 } from 'lucide-react';
 import { Verse, Surah, ArabicFont } from '../types';
-import { getArabicFontFamily } from '../utils/fontHelper';
 import { toPersianDigits } from '../utils/textNormalization';
 import { useModalA11y } from '../hooks/useModalA11y';
 import { QuranService } from '../services/quranService';
@@ -154,21 +153,26 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
   return (
     <div
       id="modal-verse-detail-backdrop"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/60 backdrop-blur-sm animate-in fade-in"
       onClick={onClose}
     >
       <div
         ref={modalRef}
         id="modal-verse-detail-content"
-        className={`w-full sm:max-w-2xl h-[85vh] sm:h-[80vh] flex flex-col rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden transition-all ${
+        className={`w-full max-w-none h-screen flex flex-col overflow-hidden transition-all ${
           darkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-800'
         }`}
+        style={{ height: '100dvh' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* سربرگ مشخصات آیه */}
-        <div className={`p-4 border-b flex items-center justify-between ${
-          darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-100 bg-teal-900 text-white'
-        }`}>
+        <div
+          className={`border-b shrink-0 ${
+            darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-100 bg-teal-900 text-white'
+          }`}
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        >
+          <div className="mx-auto w-full max-w-3xl px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-amber-400/20 text-amber-300 flex items-center justify-center font-bold text-xs border border-amber-400/30">
               {toPersianDigits(verse.verseNumber)}
@@ -203,30 +207,19 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
             <button
               onClick={onClose}
               className="p-1.5 rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="بستن"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-        </div>
-
-        {/* قاب نمایش متن عربی آیه */}
-        <div className={`p-4 border-b text-center ${
-          darkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-amber-50/40 border-amber-100'
-        }`}>
-          <p
-            className={`font-medium leading-loose text-xl sm:text-2xl ${
-              darkMode ? 'text-amber-200' : 'text-teal-950'
-            }`}
-            style={{ fontFamily: getArabicFontFamily(arabicFont) }}
-          >
-            {verse.textArabic}
-          </p>
+          </div>
         </div>
 
         {/* تب‌های ناوبری جزئیات */}
-        <div className={`flex border-b overflow-x-auto text-xs sm:text-sm font-semibold px-4 pt-2 gap-2 sm:gap-4 no-scrollbar ${
+        <div className={`border-b overflow-x-auto no-scrollbar shrink-0 ${
           darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
         }`}>
+          <div className="mx-auto w-full max-w-3xl px-4 pt-2 flex gap-2 sm:gap-4 text-xs sm:text-sm font-semibold">
           <button
             onClick={() => setActiveTab('tafsir')}
             className={`pb-2.5 border-b-2 flex items-center gap-1.5 transition-all shrink-0 ${
@@ -273,10 +266,11 @@ export const VerseDetailModal: React.FC<VerseDetailModalProps> = ({
             <Bookmark className="w-4 h-4" />
             <span>یادداشت شخصی</span>
           </button>
+          </div>
         </div>
 
         {/* محتوای تب فعال */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto mx-auto w-full max-w-3xl p-4 sm:p-5 pb-[max(env(safe-area-inset-bottom,0px),24px)] space-y-4">
           {/* تب تفسیر: متنِ بسته‌های آفلاینِ نصب‌شده */}
           {activeTab === 'tafsir' && (
             <div className="space-y-4">
