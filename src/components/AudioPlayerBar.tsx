@@ -11,6 +11,7 @@ import {
   Repeat,
   Info,
   Check,
+  CheckCircle2,
   Timer,
   TimerOff,
   ListMusic,
@@ -20,6 +21,7 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
+  DownloadCloud,
 } from 'lucide-react';
 import { Verse, Surah } from '../types';
 import {
@@ -40,6 +42,8 @@ import {
   getAnyCachedAudioBlobUrl,
   getDownloadedReciterForSurah,
   isSurahAudioCached,
+  downloadSurahAudio,
+  getAudioCacheStatus,
 } from '../services/audioCacheService';
 import {
   saveAudioResumePosition,
@@ -340,6 +344,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   // مودال‌ها و کشوهای دسته‌بندی‌شده
   const [showReciterModal, setShowReciterModal] = useState(false);
   const [reciterSearchQuery, setReciterSearchQuery] = useState('');
+  const [reciterDownloadId, setReciterDownloadId] = useState<ReciterId | null>(null);
+  const [reciterDownloadProgress, setReciterDownloadProgress] = useState({ current: 0, total: 0 });
+  const [reciterDownloadMessage, setReciterDownloadMessage] = useState<string | null>(null);
+  const reciterDownloadCancelRef = useRef(false);
+  const [currentSurahOfflineByReciter, setCurrentSurahOfflineByReciter] = useState<Record<string, { downloaded: number; total: number }>>({});
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [showQueueMenu, setShowQueueMenu] = useState(false);
   const [queueSearchQuery, setQueueSearchQuery] = useState('');
@@ -1471,6 +1480,59 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     return null;
   })();
 
+  const refreshCurrentSurahOfflineStatus = async () => {
+    const status = await getAudioCacheStatus();
+    const rows: Record<string, { downloaded: number; total: number }> = {};
+    for (const record of status.records) {
+      if (record.surahId === currentSurah.id && record.downloadedVerses > 0) {
+        rows[record.reciterId] = { downloaded: record.downloadedVerses, total: record.totalVerses };
+      }
+    }
+    setCurrentSurahOfflineByReciter(rows);
+  };
+
+  useEffect(() => {
+    if (!showReciterModal) return;
+    void refreshCurrentSurahOfflineStatus();
+  }, [showReciterModal, currentSurah.id]);
+
+  const handleDownloadReciterSurah = async (reciterId: ReciterId) => {
+    if (reciterDownloadId) return;
+    setReciterDownloadId(reciterId);
+    reciterDownloadCancelRef.current = false;
+    setReciterDownloadMessage(null);
+    setReciterDownloadProgress({ current: 0, total: currentSurah.versesCount });
+    try {
+      if (await isSurahAudioCached(reciterId, currentSurah.id)) {
+        setReciterDownloadMessage(`صوت سورهٔ ${currentSurah.nameArabic} از این قاری از قبل آفلاین است.`);
+        return;
+      }
+      const result = await downloadSurahAudio(
+        reciterId,
+        currentSurah.id,
+        (current, total) => setReciterDownloadProgress({ current, total }),
+        () => reciterDownloadCancelRef.current,
+      );
+      if (reciterDownloadCancelRef.current) {
+        const resumesCachedAyahs = !getSourcesForReciter(reciterId).some(isSurahLevelSource);
+        setReciterDownloadMessage(
+          resumesCachedAyahs
+            ? `دانلود متوقف شد. برای ادامهٔ سورهٔ ${currentSurah.nameArabic} دوباره آیکن همین قاری را بزنید؛ آیه‌های ذخیره‌شده رد می‌شوند.`
+            : `دانلود متوقف شد. برای دریافت سورهٔ ${currentSurah.nameArabic} دوباره آیکن همین قاری را بزنید؛ فایل یکپارچه از ابتدا دریافت می‌شود.`
+        );
+      } else if (result.failedVerses.length === 0 && result.downloadedVerses >= currentSurah.versesCount) {
+        setReciterDownloadMessage(`صوت سورهٔ ${currentSurah.nameArabic} برای پخش آفلاین ذخیره شد.`);
+      } else {
+        setReciterDownloadMessage(`دانلود کامل نشد (${toPersianDigits(result.downloadedVerses)} از ${toPersianDigits(currentSurah.versesCount)} آیه). از صفحهٔ دانلودها می‌توانید ادامه دهید.`);
+      }
+    } catch (error) {
+      setReciterDownloadMessage(error instanceof Error ? error.message : 'دانلود صوت ناموفق بود.');
+    } finally {
+      await refreshCurrentSurahOfflineStatus();
+      setReciterDownloadId(null);
+    }
+  };
+
   return (
     <>
       <div
@@ -2122,9 +2184,27 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               </div>
             </div>
 
-            {/* لیست شبکه‌ای بزرگ قاریان جهت انتخاب با ذخیره‌سازی دائمی */}
+            {reciterDownloadMessage && (
+              <div role="status" aria-live="polite" className="mb-3 rounded-xl bg-teal-500/10 px-3 py-2 text-xs font-bold text-teal-800 dark:text-teal-200">
+                {reciterDownloadMessage}
+              </div>
+            )}
+            {reciterDownloadId && (
+              <div role="status" aria-live="polite" className="mb-3 rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white flex items-center justify-between gap-3">
+                <span className="min-w-0">در حال دانلود/ادامهٔ سورهٔ {currentSurah.nameArabic} برای آفلاین: {toPersianDigits(reciterDownloadProgress.current)} از {toPersianDigits(reciterDownloadProgress.total)} آیه</span>
+                <button
+                  type="button"
+                  onClick={() => { reciterDownloadCancelRef.current = true; }}
+                  className="shrink-0 rounded-lg bg-white/20 px-2.5 py-1.5 hover:bg-white/30"
+                >
+                  توقف
+                </button>
+              </div>
+            )}
+
+            {/* فهرست ساده قاریان: انتخاب برای پخش و دانلود آفلاین سورهٔ جاری */}
             <div className="flex-1 overflow-y-auto pr-1">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+              <div className="space-y-1.5">
                 {RECITERS.filter((r) => {
                   if (!reciterSearchQuery.trim()) return true;
                   const q = reciterSearchQuery.trim().toLowerCase();
@@ -2135,66 +2215,56 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                   );
                 }).map((r) => {
                   const isSelected = r.id === selectedReciterId;
+                  const isDownloadingThisReciter = reciterDownloadId === r.id;
+                  const offlineStatus = currentSurahOfflineByReciter[r.id];
+                  const isCurrentSurahDownloaded = !!offlineStatus && offlineStatus.downloaded >= offlineStatus.total;
                   return (
-                    <button
+                    <div
                       key={r.id}
-                      onClick={() => {
-                        setSelectedReciterId(r.id);
-                        setSourceIndex(getWorkingSourceIndex(r.id));
-                        try {
-                          localStorage.setItem('mobin_selected_reciter', r.id);
-                          localStorage.setItem('quran_reciter', r.id);
-                          window.dispatchEvent(new CustomEvent('mobin-reciter-changed', { detail: r.id }));
-                        } catch (e) {
-                          // ignore
-                        }
-                        setShowReciterModal(false);
-                      }}
-                      className={`p-4 sm:p-5 rounded-2xl border text-right transition-all flex flex-col justify-between gap-3 group cursor-pointer ${
+                      className={`w-full min-h-12 px-2 py-1 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
                         isSelected
-                          ? 'border-teal-600 bg-teal-50/80 dark:bg-teal-950/50 ring-2 ring-teal-500/50 text-slate-900 dark:text-slate-100 shadow-md'
+                          ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-100'
                           : darkMode
-                          ? 'border-slate-800 bg-slate-800/40 hover:bg-slate-800 hover:border-slate-700 text-slate-200'
-                          : 'border-stone-200 bg-white hover:bg-stone-50 hover:border-teal-400 text-slate-800 shadow-xs'
+                            ? 'border-slate-800 bg-slate-800/40 text-slate-200'
+                            : 'border-stone-200 bg-white text-slate-800'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm border-2 shrink-0 shadow-sm ${r.avatarColor}`}
-                          >
-                            {r.initials}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-                              {r.name}
-                            </div>
-                            <div
-                              className={`text-xs truncate mt-0.5 ${
-                                isSelected ? 'text-teal-700 dark:text-teal-300 font-semibold' : 'text-slate-400'
-                              }`}
-                            >
-                              {r.subname}
-                            </div>
-                          </div>
-                        </div>
-
-                        {isSelected ? (
-                          <div className="px-2.5 py-1 rounded-full bg-teal-600 text-white flex items-center gap-1 text-[11px] font-bold shrink-0 shadow-xs">
-                            <Check className="w-3.5 h-3.5" />
-                            <span>انتخاب‌شده</span>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-teal-600 dark:text-teal-400 opacity-0 group-hover:opacity-100 transition-opacity font-bold shrink-0">
-                            انتخاب ↵
-                          </span>
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedReciterId(r.id);
+                          setSourceIndex(getWorkingSourceIndex(r.id));
+                          try {
+                            localStorage.setItem('mobin_selected_reciter', r.id);
+                            localStorage.setItem('quran_reciter', r.id);
+                            window.dispatchEvent(new CustomEvent('mobin-reciter-changed', { detail: r.id }));
+                          } catch {}
+                          setShowReciterModal(false);
+                        }}
+                        className="flex-1 min-w-0 min-h-10 text-right"
+                        aria-pressed={isSelected}
+                      >
+                        <span className="truncate text-sm font-bold">{r.name}</span>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isSelected && <Check className="w-4 h-4 text-teal-600" aria-label="قاری انتخاب‌شده" />}
+                        {isCurrentSurahDownloaded ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-label="صوت سوره برای این قاری آفلاین است" />
+                        ) : offlineStatus ? (
+                          <span title={`دانلود ناقص: ${offlineStatus.downloaded} از ${offlineStatus.total} آیه`} className="text-[10px] font-bold text-amber-600 dark:text-amber-400">ناقص</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadReciterSurah(r.id)}
+                          disabled={reciterDownloadId !== null}
+                          title={`دانلود آفلاین سورهٔ ${currentSurah.nameArabic} با صدای ${r.name}`}
+                          aria-label={`دانلود آفلاین سورهٔ ${currentSurah.nameArabic} با صدای ${r.name}`}
+                          className="w-9 h-9 rounded-lg flex items-center justify-center text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 disabled:opacity-50"
+                        >
+                          {isDownloadingThisReciter ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4" />}
+                        </button>
                       </div>
-
-                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-3">
-                        {r.bio}
-                      </p>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
