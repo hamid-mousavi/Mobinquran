@@ -46,7 +46,7 @@ const AVAILABLE_RECITERS: { id: ReciterId; name: string; style: string }[] = (
   style: RECITER_NAMES[id].title,
 }));
 
-export interface AudioBundle {
+interface AudioBundle {
   id: string;
   title: string;
   desc: string;
@@ -54,49 +54,6 @@ export interface AudioBundle {
   estimatedSizeMb: number;
   badge: string;
 }
-
-export const AUDIO_BUNDLES: AudioBundle[] = [
-  {
-    id: 'juz30',
-    title: 'بسته جزء ۳۰ (عمّ جزء)',
-    desc: '۳۷ سوره (از نبأ تا ناس) — پرکاربردترین سوره‌ها برای نماز و تلاوت روزانه',
-    surahIds: Array.from({ length: 37 }, (_, i) => 78 + i),
-    estimatedSizeMb: 25,
-    badge: 'پیشنهادی ویژه',
-  },
-  {
-    id: 'virtue',
-    title: 'بسته سوره‌های پرفضیلت',
-    desc: 'یس، الرحمن، واقعه، ملک، کهف، انسان، جمعه',
-    surahIds: [36, 55, 56, 67, 18, 76, 62],
-    estimatedSizeMb: 30,
-    badge: 'محبوب‌ترین‌ها',
-  },
-  {
-    id: 'juz1',
-    title: 'بسته جزء اول قرآن',
-    desc: 'سوره مبارکه فاتحه و نیمه نخست سوره بقره (تا آیه ۱۴۱)',
-    surahIds: [1, 2],
-    estimatedSizeMb: 18,
-    badge: 'شروع قرآن',
-  },
-  {
-    id: 'noorani',
-    title: 'بسته سوره‌های نورانی و آرامش‌بخش',
-    desc: 'یوسف، مریم، طه، اسراء — داستان‌های حکمت‌آموز و تلاوت‌های خاشعانه',
-    surahIds: [12, 17, 19, 20],
-    estimatedSizeMb: 28,
-    badge: 'آرامش دل',
-  },
-  {
-    id: 'full_quran',
-    title: 'بسته کامل قرآن کریم',
-    desc: 'تمامی ۱۱۴ سوره قرآن کریم با ترتیل کامل قاری انتخابی',
-    surahIds: Array.from({ length: 114 }, (_, i) => 1 + i),
-    estimatedSizeMb: 520,
-    badge: 'کامل‌ترین',
-  },
-];
 
 export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focusTafsir = false }) => {
   const [selectedReciterId, setSelectedReciterId] = useState<ReciterId>(() => {
@@ -349,41 +306,22 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
         </QuranicCard>
       </div>
 
-      {/* انتخاب قاری */}
-      <div className="space-y-2">
-        <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-          انتخاب قاری جهت مدیریت صوت‌های آفلاین:
+      {/* انتخاب قاری به‌صورت فهرست بازشونده */}
+      <details className="group rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-bold text-sm text-slate-800 dark:text-slate-100">
+          <span>قاری دانلود: {RECITER_NAMES[selectedReciterId]?.name}</span>
+          <span className="text-xs text-teal-700 dark:text-teal-300">انتخاب قاری⌄</span>
+        </summary>
+        <div className="mt-3 max-h-64 overflow-y-auto divide-y divide-stone-100 dark:divide-slate-800">
+          {AVAILABLE_RECITERS.map((r) => (
+            <button key={r.id} type="button" onClick={() => setSelectedReciterId(r.id)}
+              className="w-full min-h-11 flex items-center justify-between gap-3 py-2 text-right text-sm text-slate-800 dark:text-slate-100">
+              <span>{r.name}</span>
+              {r.id === selectedReciterId ? <Check className="w-4 h-4 text-teal-600" /> : <Download className="w-4 h-4 text-slate-400" />}
+            </button>
+          ))}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {AVAILABLE_RECITERS.map((r) => {
-            const isSelected = r.id === selectedReciterId;
-            const count =
-              audioStatus?.records?.filter((rec) => rec.reciterId === r.id && rec.downloadedVerses > 0)
-                .length || 0;
-            return (
-              <button
-                key={r.id}
-                onClick={() => setSelectedReciterId(r.id)}
-                className={`p-3 rounded-2xl border text-right transition-all flex flex-col justify-between ${
-                  isSelected
-                    ? 'bg-teal-600 text-white border-teal-600 shadow-md ring-2 ring-teal-500/30'
-                    : darkMode
-                    ? 'bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700'
-                    : 'bg-white border-stone-200 text-slate-800 hover:border-stone-300 shadow-xs'
-                }`}
-              >
-                <div className="font-bold text-xs sm:text-sm">{r.name}</div>
-                <div className="flex items-center justify-between mt-2 pt-1 border-t border-black/10 dark:border-white/10 text-[10px]">
-                  <span className={isSelected ? 'text-teal-100' : 'text-slate-400'}>{r.style}</span>
-                  <span className={`font-bold ${isSelected ? 'text-amber-200' : 'text-teal-600 dark:text-teal-400'}`}>
-                    {toPersianDigits(count)} سوره
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      </details>
 
       {/* کارت عملیات کلی قاری انتخابی */}
       {audioStatus?.records &&
@@ -407,7 +345,7 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
 
       {/* نوار وضعیت دانلود فعال */}
       {isDownloading && (
-        <div className="p-4 rounded-2xl bg-teal-600 text-white shadow-lg space-y-2 animate-fadeIn">
+        <div className="sticky top-2 z-30 p-4 rounded-2xl bg-teal-700 text-white shadow-xl ring-2 ring-amber-300/70 space-y-2 animate-fadeIn">
           <div className="flex items-center justify-between text-xs font-bold">
             <div className="flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -447,94 +385,30 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
 
       {/* تفاسیر آفلاین (دانلود به انتخاب کاربر) */}
       <div ref={tafsirSectionRef} id="tafsir-packs" className="scroll-mt-4">
-        <TafsirDownloadList darkMode={darkMode} />
+        <details className="rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4" open={focusTafsir || undefined}>
+          <summary className="cursor-pointer list-none font-bold text-sm text-slate-800 dark:text-slate-100">تفسیرهای آفلاین — مشاهده و مدیریت بسته‌ها</summary>
+          <div className="mt-4"><TafsirDownloadList darkMode={darkMode} /></div>
+        </details>
       </div>
 
-      {/* بسته‌های پیشنهادی دانلود صوت (درخواست کاربر) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            <h2 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
-              بسته‌های پیشنهادی دانلود صوت ({RECITER_NAMES[selectedReciterId]?.shortName || ''})
-            </h2>
+      {/* دانلود کامل قرآن؛ بسته‌های پیشنهادی حذف شده‌اند */}
+      <QuranicCard darkMode={darkMode} className="p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">دانلود کل قرآن</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">برای قاری انتخاب‌شده؛ سوره‌های موجود دوباره دانلود نمی‌شوند.</p>
           </div>
-          <span className="text-[11px] text-slate-400">
-            دانلود یک‌کلیکه با مدیریت هوشمند کش
-          </span>
+          <button
+            type="button"
+            onClick={() => handleDownloadBundleBatch({ id: 'full_quran', title: 'کل قرآن کریم', desc: '', surahIds: Array.from({ length: 114 }, (_, i) => i + 1), estimatedSizeMb: 520, badge: '' })}
+            disabled={isDownloading || cachedSurahIds.size >= 114}
+            className="shrink-0 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-50"
+          >
+            <Download className="inline w-4 h-4 ml-1" />
+            {cachedSurahIds.size >= 114 ? 'دانلود شده' : 'دانلود کل قرآن'}
+          </button>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {AUDIO_BUNDLES.map((bundle) => {
-            const downloadedCount = bundle.surahIds.filter((id) => cachedSurahIds.has(id)).length;
-            const isAllDownloaded = downloadedCount === bundle.surahIds.length;
-            const hasPartial = downloadedCount > 0 && !isAllDownloaded;
-
-            return (
-              <div
-                key={bundle.id}
-                className={`p-4 rounded-2xl border transition-all flex flex-col justify-between relative overflow-hidden ${
-                  isAllDownloaded
-                    ? 'bg-teal-500/10 border-teal-500/30 dark:bg-teal-950/20'
-                    : darkMode
-                    ? 'bg-slate-900 border-slate-800'
-                    : 'bg-white border-stone-200 shadow-2xs'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                      {bundle.badge}
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      حجم تقریبی: ~{toPersianDigits(bundle.estimatedSizeMb)} مگابایت
-                    </span>
-                  </div>
-
-                  <h3 className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100">
-                    {bundle.title}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    {bundle.desc}
-                  </p>
-                </div>
-
-                <div className="mt-3 pt-2.5 border-t border-stone-200/70 dark:border-slate-800 flex items-center justify-between">
-                  <div className="text-[11px]">
-                    {isAllDownloaded ? (
-                      <span className="text-teal-600 dark:text-teal-400 font-bold flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" />
-                        کامل دانلود شد ({toPersianDigits(bundle.surahIds.length)} سوره)
-                      </span>
-                    ) : hasPartial ? (
-                      <span className="text-amber-600 dark:text-amber-400 font-medium">
-                        {toPersianDigits(downloadedCount)} از {toPersianDigits(bundle.surahIds.length)} سوره ذخیره است
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">
-                        {toPersianDigits(bundle.surahIds.length)} سوره
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    onClick={() => handleDownloadBundleBatch(bundle)}
-                    disabled={isDownloading || isAllDownloaded}
-                    className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all ${
-                      isAllDownloaded
-                        ? 'bg-stone-200 dark:bg-slate-800 text-slate-400 cursor-default'
-                        : 'bg-teal-600 hover:bg-teal-700 text-white active:scale-95 shadow-xs'
-                    }`}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{isAllDownloaded ? 'تکمیل' : hasPartial ? 'تکمیل باقی' : 'دانلود بسته'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      </QuranicCard>
 
       {/* جستجو و لیست سوره‌ها برای دانلود صوت */}
       <div className="space-y-3">

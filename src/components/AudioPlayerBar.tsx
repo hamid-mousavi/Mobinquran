@@ -20,6 +20,7 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
+  DownloadCloud,
 } from 'lucide-react';
 import { Verse, Surah } from '../types';
 import {
@@ -2138,6 +2139,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                   return (
                     <button
                       key={r.id}
+                      type="button"
                       onClick={() => {
                         setSelectedReciterId(r.id);
                         setSourceIndex(getWorkingSourceIndex(r.id));
@@ -2145,55 +2147,22 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                           localStorage.setItem('mobin_selected_reciter', r.id);
                           localStorage.setItem('quran_reciter', r.id);
                           window.dispatchEvent(new CustomEvent('mobin-reciter-changed', { detail: r.id }));
-                        } catch (e) {
-                          // ignore
-                        }
+                        } catch {}
                         setShowReciterModal(false);
                       }}
-                      className={`p-4 sm:p-5 rounded-2xl border text-right transition-all flex flex-col justify-between gap-3 group cursor-pointer ${
+                      className={`w-full min-h-12 px-3 py-2 rounded-xl border text-right transition-colors flex items-center justify-between gap-3 cursor-pointer ${
                         isSelected
-                          ? 'border-teal-600 bg-teal-50/80 dark:bg-teal-950/50 ring-2 ring-teal-500/50 text-slate-900 dark:text-slate-100 shadow-md'
+                          ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 text-teal-900 dark:text-teal-100'
                           : darkMode
-                          ? 'border-slate-800 bg-slate-800/40 hover:bg-slate-800 hover:border-slate-700 text-slate-200'
-                          : 'border-stone-200 bg-white hover:bg-stone-50 hover:border-teal-400 text-slate-800 shadow-xs'
+                            ? 'border-slate-800 bg-slate-800/40 hover:bg-slate-800 text-slate-200'
+                            : 'border-stone-200 bg-white hover:bg-stone-50 text-slate-800'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm border-2 shrink-0 shadow-sm ${r.avatarColor}`}
-                          >
-                            {r.initials}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-                              {r.name}
-                            </div>
-                            <div
-                              className={`text-xs truncate mt-0.5 ${
-                                isSelected ? 'text-teal-700 dark:text-teal-300 font-semibold' : 'text-slate-400'
-                              }`}
-                            >
-                              {r.subname}
-                            </div>
-                          </div>
-                        </div>
-
-                        {isSelected ? (
-                          <div className="px-2.5 py-1 rounded-full bg-teal-600 text-white flex items-center gap-1 text-[11px] font-bold shrink-0 shadow-xs">
-                            <Check className="w-3.5 h-3.5" />
-                            <span>انتخاب‌شده</span>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-teal-600 dark:text-teal-400 opacity-0 group-hover:opacity-100 transition-opacity font-bold shrink-0">
-                            انتخاب ↵
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-3">
-                        {r.bio}
-                      </p>
+                      <span className="truncate text-sm font-bold">{r.name}</span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        {isSelected && <Check className="w-4 h-4 text-teal-600" />}
+                        <DownloadCloud className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                      </span>
                     </button>
                   );
                 })}
