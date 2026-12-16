@@ -11,6 +11,7 @@ import {
   Repeat,
   Info,
   Check,
+  CheckCircle2,
   Timer,
   TimerOff,
   ListMusic,
@@ -42,6 +43,7 @@ import {
   getDownloadedReciterForSurah,
   isSurahAudioCached,
   downloadSurahAudio,
+  getAudioCacheStatus,
 } from '../services/audioCacheService';
 import {
   saveAudioResumePosition,
@@ -346,6 +348,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const [reciterDownloadProgress, setReciterDownloadProgress] = useState({ current: 0, total: 0 });
   const [reciterDownloadMessage, setReciterDownloadMessage] = useState<string | null>(null);
   const reciterDownloadCancelRef = useRef(false);
+  const [currentSurahOfflineByReciter, setCurrentSurahOfflineByReciter] = useState<Record<string, { downloaded: number; total: number }>>({});
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [showQueueMenu, setShowQueueMenu] = useState(false);
   const [queueSearchQuery, setQueueSearchQuery] = useState('');
@@ -1477,6 +1480,22 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     return null;
   })();
 
+  const refreshCurrentSurahOfflineStatus = async () => {
+    const status = await getAudioCacheStatus();
+    const rows: Record<string, { downloaded: number; total: number }> = {};
+    for (const record of status.records) {
+      if (record.surahId === currentSurah.id && record.downloadedVerses > 0) {
+        rows[record.reciterId] = { downloaded: record.downloadedVerses, total: record.totalVerses };
+      }
+    }
+    setCurrentSurahOfflineByReciter(rows);
+  };
+
+  useEffect(() => {
+    if (!showReciterModal) return;
+    void refreshCurrentSurahOfflineStatus();
+  }, [showReciterModal, currentSurah.id]);
+
   const handleDownloadReciterSurah = async (reciterId: ReciterId) => {
     if (reciterDownloadId) return;
     setReciterDownloadId(reciterId);
@@ -1509,6 +1528,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     } catch (error) {
       setReciterDownloadMessage(error instanceof Error ? error.message : 'دانلود صوت ناموفق بود.');
     } finally {
+      await refreshCurrentSurahOfflineStatus();
       setReciterDownloadId(null);
     }
   };
@@ -2196,6 +2216,8 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                 }).map((r) => {
                   const isSelected = r.id === selectedReciterId;
                   const isDownloadingThisReciter = reciterDownloadId === r.id;
+                  const offlineStatus = currentSurahOfflineByReciter[r.id];
+                  const isCurrentSurahDownloaded = !!offlineStatus && offlineStatus.downloaded >= offlineStatus.total;
                   return (
                     <div
                       key={r.id}
@@ -2226,6 +2248,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
                       </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {isSelected && <Check className="w-4 h-4 text-teal-600" aria-label="قاری انتخاب‌شده" />}
+                        {isCurrentSurahDownloaded ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-label="صوت سوره برای این قاری آفلاین است" />
+                        ) : offlineStatus ? (
+                          <span title={`دانلود ناقص: ${offlineStatus.downloaded} از ${offlineStatus.total} آیه`} className="text-[10px] font-bold text-amber-600 dark:text-amber-400">ناقص</span>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => void handleDownloadReciterSurah(r.id)}

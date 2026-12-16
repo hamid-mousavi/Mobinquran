@@ -307,20 +307,28 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
         </QuranicCard>
       </div>
 
-      {/* انتخاب قاری به‌صورت فهرست بازشونده */}
+      {/* انتخاب قاری به‌صورت فهرست بازشونده و شمارندهٔ دانلودهای هر قاری */}
       <details className="group rounded-2xl border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-bold text-sm text-slate-800 dark:text-slate-100">
-          <span>قاری دانلود: {RECITER_NAMES[selectedReciterId]?.name}</span>
+          <span>قاری دانلود: {RECITER_NAMES[selectedReciterId]?.name} · {toPersianDigits(audioStatus?.records.filter((record) => record.reciterId === selectedReciterId && record.totalVerses > 0 && record.downloadedVerses >= record.totalVerses).length ?? 0)} سوره آفلاین</span>
           <span className="text-xs text-teal-700 dark:text-teal-300">انتخاب قاری⌄</span>
         </summary>
         <div className="mt-3 max-h-64 overflow-y-auto divide-y divide-stone-100 dark:divide-slate-800">
-          {AVAILABLE_RECITERS.map((r) => (
-            <button key={r.id} type="button" onClick={() => setSelectedReciterId(r.id)}
-              className="w-full min-h-11 flex items-center justify-between gap-3 py-2 text-right text-sm text-slate-800 dark:text-slate-100">
-              <span>{r.name}</span>
-              {r.id === selectedReciterId ? <Check className="w-4 h-4 text-teal-600" /> : <Download className="w-4 h-4 text-slate-400" />}
-            </button>
-          ))}
+          {AVAILABLE_RECITERS.map((r) => {
+            const completeCount = audioStatus?.records.filter((record) => record.reciterId === r.id && record.totalVerses > 0 && record.downloadedVerses >= record.totalVerses).length ?? 0;
+            const hasPartial = audioStatus?.records.some((record) => record.reciterId === r.id && record.downloadedVerses > 0 && record.downloadedVerses < record.totalVerses) ?? false;
+            return (
+              <button key={r.id} type="button" onClick={() => setSelectedReciterId(r.id)}
+                className="w-full min-h-11 flex items-center justify-between gap-3 py-2 text-right text-sm text-slate-800 dark:text-slate-100">
+                <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                <span className="flex items-center gap-2 shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
+                  {hasPartial && <span className="text-amber-600 dark:text-amber-400">دانلود ناقص</span>}
+                  {toPersianDigits(completeCount)} سوره آفلاین
+                  {r.id === selectedReciterId ? <Check className="w-4 h-4 text-teal-600" /> : <Download className="w-4 h-4 text-slate-400" />}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </details>
 
