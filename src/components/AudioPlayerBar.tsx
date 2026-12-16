@@ -345,6 +345,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const [reciterDownloadId, setReciterDownloadId] = useState<ReciterId | null>(null);
   const [reciterDownloadProgress, setReciterDownloadProgress] = useState({ current: 0, total: 0 });
   const [reciterDownloadMessage, setReciterDownloadMessage] = useState<string | null>(null);
+  const reciterDownloadCancelRef = useRef(false);
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [showQueueMenu, setShowQueueMenu] = useState(false);
   const [queueSearchQuery, setQueueSearchQuery] = useState('');
@@ -1479,6 +1480,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const handleDownloadReciterSurah = async (reciterId: ReciterId) => {
     if (reciterDownloadId) return;
     setReciterDownloadId(reciterId);
+    reciterDownloadCancelRef.current = false;
     setReciterDownloadMessage(null);
     setReciterDownloadProgress({ current: 0, total: currentSurah.versesCount });
     try {
@@ -1486,10 +1488,20 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         setReciterDownloadMessage(`صوت سورهٔ ${currentSurah.nameArabic} از این قاری از قبل آفلاین است.`);
         return;
       }
-      const result = await downloadSurahAudio(reciterId, currentSurah.id, (current, total) => {
-        setReciterDownloadProgress({ current, total });
-      });
-      if (result.failedVerses.length === 0 && result.downloadedVerses >= currentSurah.versesCount) {
+      const result = await downloadSurahAudio(
+        reciterId,
+        currentSurah.id,
+        (current, total) => setReciterDownloadProgress({ current, total }),
+        () => reciterDownloadCancelRef.current,
+      );
+      if (reciterDownloadCancelRef.current) {
+        const resumesCachedAyahs = !getSourcesForReciter(reciterId).some(isSurahLevelSource);
+        setReciterDownloadMessage(
+          resumesCachedAyahs
+            ? `دانلود متوقف شد. برای ادامهٔ سورهٔ ${currentSurah.nameArabic} دوباره آیکن همین قاری را بزنید؛ آیه‌های ذخیره‌شده رد می‌شوند.`
+            : `دانلود متوقف شد. برای دریافت سورهٔ ${currentSurah.nameArabic} دوباره آیکن همین قاری را بزنید؛ فایل یکپارچه از ابتدا دریافت می‌شود.`
+        );
+      } else if (result.failedVerses.length === 0 && result.downloadedVerses >= currentSurah.versesCount) {
         setReciterDownloadMessage(`صوت سورهٔ ${currentSurah.nameArabic} برای پخش آفلاین ذخیره شد.`);
       } else {
         setReciterDownloadMessage(`دانلود کامل نشد (${toPersianDigits(result.downloadedVerses)} از ${toPersianDigits(currentSurah.versesCount)} آیه). از صفحهٔ دانلودها می‌توانید ادامه دهید.`);
@@ -2158,8 +2170,15 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               </div>
             )}
             {reciterDownloadId && (
-              <div role="status" aria-live="polite" className="mb-3 rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white">
-                در حال دریافت صوت سورهٔ {currentSurah.nameArabic} با قاری انتخاب‌شده برای آفلاین: {toPersianDigits(reciterDownloadProgress.current)} از {toPersianDigits(reciterDownloadProgress.total)} آیه
+              <div role="status" aria-live="polite" className="mb-3 rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white flex items-center justify-between gap-3">
+                <span className="min-w-0">در حال دانلود/ادامهٔ سورهٔ {currentSurah.nameArabic} برای آفلاین: {toPersianDigits(reciterDownloadProgress.current)} از {toPersianDigits(reciterDownloadProgress.total)} آیه</span>
+                <button
+                  type="button"
+                  onClick={() => { reciterDownloadCancelRef.current = true; }}
+                  className="shrink-0 rounded-lg bg-white/20 px-2.5 py-1.5 hover:bg-white/30"
+                >
+                  توقف
+                </button>
               </div>
             )}
 
