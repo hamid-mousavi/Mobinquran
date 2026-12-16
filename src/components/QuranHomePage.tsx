@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Play,
   ChevronLeft,
+  ChevronDown,
   Settings,
   Moon,
   Sun,
@@ -558,7 +559,7 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
   return (
     <main
       id="quran-home-page"
-      className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-12 space-y-4 sm:space-y-5 animate-fadeIn select-none"
+      className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-3 sm:py-6 pb-12 space-y-3 sm:space-y-4 animate-fadeIn"
       dir="rtl"
     >
       {/* سربرگ تمیز بالای صفحه اصلی */}
@@ -795,15 +796,18 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
 
       {/* اخیر و پر فضیلت */}
       {quickSurahs.length > 0 && (
-        <section id="home-quick-surahs" aria-label="سوره‌های اخیر و پر فضیلت" className="space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-slate-100">
+        <details id="home-quick-surahs" className="group rounded-2xl border border-stone-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 px-3 py-2">
+          <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-sm font-extrabold text-slate-900 dark:text-slate-100">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a8802c" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
               <rect x="5" y="5" width="14" height="14" />
               <rect x="5" y="5" width="14" height="14" transform="rotate(45 12 12)" />
             </svg>
-            اخیر و پر فضیلت
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+            سوره‌های اخیر و پر فضیلت
+            <ChevronDown className="w-4 h-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="space-y-2.5 pt-3">
+            <div className="sr-only">فهرست سوره‌های اخیر و پر فضیلت</div>
+            <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
             {quickSurahs.map((sr) => (
               <button
                 key={sr.id}
@@ -817,11 +821,17 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
               </button>
             ))}
           </div>
-        </section>
+          </div>
+        </details>
       )}
 
       {/* بخش تب‌های روزانه: آیه منتخب / داستان روز */}
-      <div className="rounded-2xl sm:rounded-3xl border-2 border-amber-600/70 dark:border-amber-500/40 bg-amber-50/60 dark:bg-slate-900 p-4 sm:p-5 space-y-3.5 shadow-xs">
+      <details className="group rounded-2xl border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/50 dark:bg-slate-900 px-3 py-2">
+        <summary className="cursor-pointer list-none min-h-9 flex items-center justify-between gap-2 text-sm font-extrabold text-slate-900 dark:text-slate-100">
+          <span>محتوای روزانه: آیهٔ منتخب و داستان قرآن</span>
+          <ChevronDown className="w-4 h-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="rounded-2xl sm:rounded-3xl border-t border-amber-200/70 dark:border-slate-800 pt-3 mt-2 space-y-3.5">
         {/* تب‌ها: آیهٔ منتخب | داستان روز */}
         <div className="flex items-center justify-between border-b border-amber-300/50 dark:border-slate-800 pb-2.5">
           <div className="flex items-center gap-1.5 sm:gap-2.5" role="tablist" aria-label="محتوای روزانه">
@@ -865,7 +875,7 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
         {activeFocusTab === 'verse' && (
           <div
             onClick={() => setIsTadabburOpen(true)}
-            className="h-[210px] sm:h-[230px] flex flex-col justify-between cursor-pointer group select-none transition-all"
+            className="min-h-[210px] sm:min-h-[230px] flex flex-col justify-between gap-3 cursor-pointer group transition-all"
             title="برای مشاهده جزئیات و تدبر کامل کلیک کنید"
           >
             <div className="space-y-2">
@@ -945,7 +955,7 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
           <div
             id="home-daily-story"
             onClick={() => setSelectedStoryModal(todayStory)}
-            className="h-[210px] sm:h-[230px] flex flex-col justify-between cursor-pointer group select-none transition-all"
+            className="min-h-[210px] sm:min-h-[230px] flex flex-col justify-between gap-3 cursor-pointer group transition-all"
             title="برای مطالعه داستان کامل کلیک کنید"
           >
             <div className="space-y-1.5">
@@ -1025,7 +1035,8 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
           </div>
         )}
 
-      </div>
+        </div>
+      </details>
 
       {/* ختم قرآن: ردیف فشرده زیر کارت روزانه */}
       {khatmPlan && khatmTodaySegment ? (

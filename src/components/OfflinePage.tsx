@@ -200,9 +200,10 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
     }
   };
 
+  // فقط سوره‌های کامل را دانلودشده حساب می‌کنیم؛ سورهٔ نیمه‌دانلودشده باید قابل ادامه باشد.
   const cachedSurahIds = new Set(
     audioStatus?.records
-      ?.filter((r) => r.reciterId === selectedReciterId && r.downloadedVerses > 0)
+      ?.filter((r) => r.reciterId === selectedReciterId && r.downloadedVerses === r.totalVerses && r.totalVerses > 0)
       .map((r) => r.surahId) || []
   );
 
@@ -431,6 +432,7 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
         <div className="space-y-1.5 max-h-[550px] overflow-y-auto pr-1">
           {filteredSurahs.map((surah) => {
             const isCached = cachedSurahIds.has(surah.id);
+            const partialRecord = audioStatus?.records.find((record) => record.reciterId === selectedReciterId && record.surahId === surah.id && record.downloadedVerses > 0 && record.downloadedVerses < record.totalVerses);
             const estBytes = estimateSurahAudioBytes(selectedReciterId, surah.id);
             return (
               <div
@@ -476,12 +478,13 @@ export const OfflinePage: React.FC<OfflinePageProps> = ({ darkMode, onBack, focu
                     </>
                   ) : (
                     <button
+                      type="button"
                       onClick={() => handleDownloadSurah(surah.id, surah.versesCount, surah.nameArabic)}
                       disabled={isDownloading}
                       className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-xs active:scale-95"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>دانلود صوت</span>
+                      <span>{partialRecord ? `ادامه دانلود (${toPersianDigits(partialRecord.downloadedVerses)} آیه ذخیره)` : 'دانلود صوت'}</span>
                     </button>
                   )}
                 </div>
