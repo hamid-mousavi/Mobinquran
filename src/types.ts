@@ -133,6 +133,7 @@ export interface AppSettings {
   defaultViewMode: ViewMode;
   wordByWordHighlightEnabled?: boolean;
   lineHeight?: LineHeight;
+  keepScreenOnWhileReading?: boolean;
 }
 
 export interface SearchResultItem {

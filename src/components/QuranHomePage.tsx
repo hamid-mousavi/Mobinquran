@@ -29,6 +29,7 @@ import {
   Mic,
   MicOff,
   Menu,
+  Download,
 } from 'lucide-react';
 import { Surah, Verse, KhatmPlan, KhatmType } from '../types';
 import { AyahEndMarker } from './QuranReader';
@@ -47,6 +48,7 @@ import { LeitnerModal } from './LeitnerModal';
 import { TadabburModal } from './TadabburModal';
 import { ALL_SURAHS } from '../data/surahs';
 import { TADABBUR_POOL } from '../data/tadabburPool';
+import { OTHER_APPS } from '../data/otherApps';
 import { dailyPoolIndex, isDoneOn } from '../services/tadabbur/tadabburCore';
 import { EVENT_TADABBUR, getTadabburLog } from '../services/tadabbur/tadabburStore';
 import {
@@ -1092,6 +1094,50 @@ export const QuranHomePage: React.FC<QuranHomePageProps> = ({
           <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
         </button>
       )}
+      {/* سایر برنامه‌های ما (معرفی و لینک دانلود) */}
+      {OTHER_APPS.length > 0 && (
+        <section
+          id="home-other-apps"
+          aria-label="سایر برنامه‌های ما"
+          className="rounded-2xl border border-amber-200/80 dark:border-amber-900/40 bg-gradient-to-l from-amber-50/80 to-teal-50/60 dark:from-slate-900 dark:to-teal-950/20 p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-600 dark:text-slate-300">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            <span>سایر برنامه‌های ما</span>
+          </div>
+          <div className="space-y-2.5">
+            {OTHER_APPS.map((app) => (
+              <div
+                key={app.id}
+                className="flex flex-wrap items-center gap-3 p-2.5 rounded-xl border border-amber-200/70 dark:border-slate-800 bg-white/80 dark:bg-slate-800/60"
+              >
+                <img
+                  src={app.icon}
+                  alt={app.name}
+                  loading="lazy"
+                  className="w-14 h-14 rounded-xl object-cover shrink-0 border border-amber-400/60 shadow-sm"
+                />
+                <div className="flex-1 min-w-[140px]">
+                  <div className="text-sm font-black text-slate-900 dark:text-slate-100">{app.name}</div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed mt-0.5">
+                    {app.description}
+                  </div>
+                </div>
+                <a
+                  href={app.downloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition-all"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{app.storeLabel}</span>
+                </a>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* آزمون واقعی و استاندارد برای داستان روز قرآنی با بازخورد صوتی و گذار خودکار */}
       {isStoryShortsOpen && (
         <RealisticQuizView

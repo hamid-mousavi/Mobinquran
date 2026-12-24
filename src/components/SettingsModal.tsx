@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { X, Eye, Palette, Maximize2, Minimize2, AlignJustify, Check, HardDrive, ShieldCheck, ShieldAlert, Smartphone, RefreshCw } from 'lucide-react';
+import { X, Eye, Palette, Maximize2, Minimize2, AlignJustify, Check, HardDrive, ShieldCheck, ShieldAlert, Smartphone, RefreshCw, Bell } from 'lucide-react';
 import { AppSettings, Translator, ArabicFont, LineHeight } from '../types';
 import { getArabicFontFamily, ARABIC_FONT_OPTIONS } from '../utils/fontHelper';
 import { getStorageStatus, requestStoragePersistence, checkForUpdates, StorageStatus } from '../services/pwaManager';
 import { toPersianDigits } from '../utils/textNormalization';
 import { useModalA11y } from '../hooks/useModalA11y';
 import { BackupSection } from './BackupSection';
+import { DAILY_TAFSIR_TIME_LABEL } from '../config/pushConfig';
+import { isDailyTafsirEnabledLocally, subscribeDailyTafsir, unsubscribeDailyTafsir } from '../services/dailyTafsirNotification';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -28,6 +30,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
   const [requestingPersist, setRequestingPersist] = useState(false);
+  const [dailyPushEnabled, setDailyPushEnabled] = useState(() => isDailyTafsirEnabledLocally());
+  const [dailyPushBusy, setDailyPushBusy] = useState(false);
+  const [dailyPushMessage, setDailyPushMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -40,6 +45,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       getStorageStatus().then(setStorageStatus).catch(() => {});
+      setDailyPushEnabled(isDailyTafsirEnabledLocally());
     }
   }, [isOpen]);
 
@@ -71,6 +77,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTimeout(() => setUpdateCheckMsg(null), 4000);
     } finally {
       setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleToggleDailyPush = async (next: boolean) => {
+    setDailyPushBusy(true);
+    setDailyPushMessage(null);
+    try {
+      if (next) {
+        const result = await subscribeDailyTafsir();
+        if (result === 'enabled') {
+          setDailyPushEnabled(true);
+          setDailyPushMessage(`اعلان روزانه فعال شد (${DAILY_TAFSIR_TIME_LABEL}).`);
+        } else if (result === 'denied') {
+          setDailyPushEnabled(false);
+          setDailyPushMessage('مجوز اعلان رد شده است؛ آن را از تنظیمات گوشی یا مرورگر فعال کنید.');
+        } else {
+          setDailyPushEnabled(false);
+          setDailyPushMessage('این مرورگر از اعلان روزانه پشتیبانی نمی‌کند.');
+        }
+      } else {
+        await unsubscribeDailyTafsir();
+        setDailyPushEnabled(false);
+        setDailyPushMessage('اعلان روزانهٔ تفسیر آیه غیرفعال شد.');
+      }
+    } catch {
+      setDailyPushEnabled(isDailyTafsirEnabledLocally());
+      setDailyPushMessage('ثبت اعلان ناموفق بود؛ اتصال اینترنت را بررسی کنید.');
+    } finally {
+      setDailyPushBusy(false);
     }
   };
 
@@ -132,6 +167,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {isFullscreen ? 'خروج' : 'فعال‌سازی'}
             </button>
+          </div>
+
+          {/* روشن نگه داشتن صفحه فقط در صفحات قرائت */}
+          <div className="flex items-center justify-between p-3 rounded-xl border border-teal-200 dark:border-teal-800/60 bg-teal-50 dark:bg-teal-950/30">
+            <div>
+              <div className="font-semibold text-sm flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <span>روشن ماندن صفحه حین قرائت</span>
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">جلوگیری از خاموش‌شدن خودکار صفحه در صفحات آیه‌به‌آیه و مصحف</div>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={settings.keepScreenOnWhileReading !== false}
+                onChange={(e) => onUpdateSettings({ keepScreenOnWhileReading: e.target.checked })}
+                className="sr-only peer"
+                aria-label="روشن ماندن صفحه حین قرائت"
+              />
+              <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>
+            </label>
+          </div>
+
+          {/* اعلان روزانهٔ ارجاع به تفسیر آیه */}
+          <div className="p-3 rounded-xl border border-amber-300/70 dark:border-slate-800 bg-white/60 dark:bg-transparent space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-semibold text-sm flex items-center gap-1.5">
+                  <Bell className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>نوتیفیکیشن روزانهٔ تفسیر آیه</span>
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">ارجاع به تفسیر آیهٔ منتخب امروز · {DAILY_TAFSIR_TIME_LABEL}</div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={dailyPushEnabled}
+                  disabled={dailyPushBusy}
+                  onChange={(e) => void handleToggleDailyPush(e.target.checked)}
+                  className="sr-only peer disabled:opacity-50"
+                  aria-label="فعال‌سازی نوتیفیکیشن روزانهٔ تفسیر آیه"
+                />
+                <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>
+              </label>
+            </div>
+            {dailyPushMessage && (
+              <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 leading-relaxed">
+                {dailyPushMessage}
+              </p>
+            )}
           </div>
 
           {/* پیش‌نمایش زنده و واقعی تنظیمات قرائت */}

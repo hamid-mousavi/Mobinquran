@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import {
   aiAskRequestSchema,
   aiResponseSchema,
@@ -40,6 +41,13 @@ import { SourceItem } from './src/services/aiAgent/types';
 import { SimpleLRUCache } from './server/lruCache';
 import { ALL_SURAHS } from './src/data/surahs';
 import { normalizeArabicForSearch, normalizePersianForSearch } from './src/utils/textNormalization';
+import {
+  isPushServerConfigured,
+  savePushSubscription,
+  removePushSubscription,
+  sendDailyTafsirPush,
+  validateSubscriptionInput,
+} from './server/dailyTafsirPush';
 import {
   getClientIp,
   corsMiddleware,
@@ -879,6 +887,59 @@ ${agentApproachText}
       return res.status(failure.status).json({ error: failure.message, code: failure.code, requestId });
     }
   });
+
+  // === اعلان روزانهٔ تفسیر آیه (Web Push) ===
+  app.post('/api/push/subscribe', async (req, res) => {
+    const sub = validateSubscriptionInput(req.body);
+    if (!sub) return res.status(400).json({ error: 'اشتراک اعلان معتبر نیست.', code: 'invalid_subscription' });
+    if (!isPushServerConfigured()) {
+      return res.status(503).json({ error: 'سرویس اعلان پیکربندی نشده است.', code: 'push_unavailable' });
+    }
+    try {
+      await savePushSubscription(sub);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.warn('[push] subscribe failed', error);
+      return res.status(503).json({ error: 'ثبت اعلان ناموفق بود.', code: 'push_unavailable' });
+    }
+  });
+
+  app.post('/api/push/unsubscribe', async (req, res) => {
+    const endpoint = (req.body as { endpoint?: unknown } | undefined)?.endpoint;
+    if (typeof endpoint !== 'string' || !endpoint.startsWith('https://') || endpoint.length > 2048) {
+      return res.status(400).json({ error: 'نشانی اشتراک معتبر نیست.', code: 'invalid_subscription' });
+    }
+    try {
+      await removePushSubscription(endpoint);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.warn('[push] unsubscribe failed', error);
+      return res.status(503).json({ error: 'لغو اعلان ناموفق بود.', code: 'push_unavailable' });
+    }
+  });
+
+  // فراخوانی روزانه توسط Vercel Cron (۰۴:۳۰ UTC = ۰۸:۰۰ تهران)
+  const handleDailyTafsirCron = async (req: express.Request, res: express.Response) => {
+    const secret = getEnvKey('CRON_SECRET');
+    const auth = req.header('authorization') || '';
+    if (secret) {
+      const expected = Buffer.from(`Bearer ${secret}`);
+      const received = Buffer.from(auth);
+      const ok = expected.length === received.length && timingSafeEqual(expected, received);
+      if (!ok) return res.status(401).json({ error: 'دسترسی غیرمجاز.', code: 'unauthorized' });
+    } else if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'CRON_SECRET تنظیم نشده است.', code: 'cron_unavailable' });
+    }
+    try {
+      const result = await sendDailyTafsirPush();
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      console.error('[push] daily cron failed', error);
+      return res.status(500).json({ error: 'ارسال اعلان روزانه ناموفق بود.', code: 'push_send_failed' });
+    }
+  };
+  app.get('/api/cron/daily-tafsir', handleDailyTafsirCron);
+  app.post('/api/cron/daily-tafsir', handleDailyTafsirCron);
 
   // اگر هیچ روت API تطبیق پیدا نکرد، همیشه پاسخ JSON معتبر برگردان تا کلاینت خطای متنی یا HTML دریافت نکند
   app.all('/api/*', (req, res) => {

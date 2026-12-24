@@ -9,6 +9,7 @@ import { toPersianDigits } from '../utils/textNormalization';
 import { recordUserActivity } from '../services/activityTracker';
 import { StarBadge } from './StarBadge';
 import { mapVisibleWordIndexToTimingIndex, type ActiveWordRange } from '../services/recitationWordTimings';
+import { useScreenWakeLock } from '../hooks/useScreenWakeLock';
 
 export interface VerseCandidate {
   verse: Verse;
@@ -177,6 +178,8 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   onNextSurah,
   onPrevSurah,
 }) => {
+  useScreenWakeLock(settings.keepScreenOnWhileReading !== false);
+
   // مرجع جدیدترین تابع جهت استفاده در شنوندهٔ اسکرول
   const onReadingPositionChangeRef = useRef(onReadingPositionChange);
   useEffect(() => {

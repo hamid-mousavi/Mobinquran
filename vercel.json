@@ -1,6 +1,12 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "crons": [
+    {
+      "path": "/api/cron/daily-tafsir",
+      "schedule": "30 4 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
