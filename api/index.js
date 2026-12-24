@@ -4,6 +4,7 @@ import path from "path";
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 
 // src/services/aiContract.ts
 import { z } from "zod";
@@ -1038,6 +1039,276 @@ var ALL_SURAHS = [
   { id: 114, nameArabic: "\u0627\u0644\u0646\u064E\u0651\u0627\u0633", namePersian: "\u0646\u0627\u0633", englishName: "An-Naas", revelationType: "Meccan", versesCount: 6, startPage: 604, juzNumber: 30 }
 ];
 
+// server/dailyTafsirPush.ts
+import { createHash } from "node:crypto";
+import webPush from "web-push";
+
+// src/data/tadabburPool.ts
+var TADABBUR_POOL = [
+  // توحید و معرفت
+  { surahId: 2, verseNumber: 255, theme: "\u062A\u0648\u062D\u06CC\u062F \u0648 \u0639\u0638\u0645\u062A \u0627\u0644\u0647\u06CC (\u0622\u06CC\u0629 \u0627\u0644\u06A9\u0631\u0633\u06CC)" },
+  { surahId: 24, verseNumber: 35, theme: "\u0622\u06CC\u0647 \u0646\u0648\u0631 \u0648 \u0641\u06CC\u0636 \u0645\u0639\u0631\u0641\u062A" },
+  { surahId: 59, verseNumber: 22, theme: "\u062E\u062F\u0627\u06CC\u06CC \u06A9\u0647 \u063A\u06CC\u0628 \u0648 \u0634\u0647\u0627\u062F\u062A \u0631\u0627 \u0645\u06CC\u200C\u062F\u0627\u0646\u062F" },
+  { surahId: 57, verseNumber: 3, theme: "\u0627\u0648\u0644 \u0648 \u0622\u062E\u0631 \u0648 \u0638\u0627\u0647\u0631 \u0648 \u0628\u0627\u0637\u0646" },
+  { surahId: 50, verseNumber: 16, theme: "\u0646\u0632\u062F\u06CC\u06A9\u06CC \u062E\u062F\u0627 \u0627\u0632 \u0631\u06AF \u06AF\u0631\u062F\u0646" },
+  // امید و گشایش
+  { surahId: 94, verseNumber: 5, theme: "\u0647\u0645\u0631\u0627\u0647\u06CC \u0622\u0633\u0627\u0646\u06CC \u0628\u0627 \u0633\u062E\u062A\u06CC" },
+  { surahId: 39, verseNumber: 53, theme: "\u0631\u062D\u0645\u062A \u0628\u06CC\u200C\u06A9\u0631\u0627\u0646 \u0648 \u0627\u0645\u06CC\u062F \u0628\u0647 \u0645\u063A\u0641\u0631\u062A" },
+  { surahId: 12, verseNumber: 87, theme: "\u0646\u0627\u0627\u0645\u06CC\u062F \u0646\u0634\u062F\u0646 \u0627\u0632 \u0631\u062D\u0645\u062A \u062E\u062F\u0627" },
+  { surahId: 2, verseNumber: 286, theme: "\u062A\u06A9\u0644\u06CC\u0641 \u0628\u0647 \u0627\u0646\u062F\u0627\u0632\u0647\u0654 \u062A\u0648\u0627\u0646" },
+  // آرامش و ذکر
+  { surahId: 13, verseNumber: 28, theme: "\u0622\u0631\u0627\u0645\u0634 \u062F\u0644 \u0628\u0627 \u06CC\u0627\u062F \u067E\u0631\u0648\u0631\u062F\u06AF\u0627\u0631" },
+  { surahId: 48, verseNumber: 4, theme: "\u0646\u0632\u0648\u0644 \u0622\u0631\u0627\u0645\u0634 \u0628\u0631 \u062F\u0644 \u0645\u0624\u0645\u0646\u0627\u0646" },
+  { surahId: 2, verseNumber: 152, theme: "\u06CC\u0627\u062F \u06A9\u0631\u062F\u0646 \u062E\u062F\u0627 \u0648 \u06CC\u0627\u062F \u0634\u062F\u0646" },
+  { surahId: 33, verseNumber: 41, theme: "\u0630\u06A9\u0631 \u0641\u0631\u0627\u0648\u0627\u0646" },
+  // توکل
+  { surahId: 65, verseNumber: 3, theme: "\u062A\u0648\u06A9\u0644 \u0648 \u06A9\u0641\u0627\u06CC\u062A \u067E\u0631\u0648\u0631\u062F\u06AF\u0627\u0631" },
+  { surahId: 3, verseNumber: 173, theme: "\u062D\u0633\u0628\u0646\u0627 \u0627\u0644\u0644\u0647 \u0648 \u0646\u0639\u0645 \u0627\u0644\u0648\u06A9\u06CC\u0644" },
+  // دعا
+  { surahId: 2, verseNumber: 186, theme: "\u0646\u0632\u062F\u06CC\u06A9\u06CC \u067E\u0631\u0648\u0631\u062F\u06AF\u0627\u0631 \u0648 \u0627\u062C\u0627\u0628\u062A \u062F\u0639\u0627" },
+  { surahId: 40, verseNumber: 60, theme: "\u062F\u0639\u0627 \u0648 \u0648\u0639\u062F\u0647\u0654 \u0627\u062C\u0627\u0628\u062A" },
+  { surahId: 2, verseNumber: 201, theme: "\u062F\u0639\u0627\u06CC \u062E\u06CC\u0631 \u062F\u0646\u06CC\u0627 \u0648 \u0622\u062E\u0631\u062A" },
+  { surahId: 3, verseNumber: 8, theme: "\u062F\u0639\u0627 \u0628\u0631\u0627\u06CC \u062B\u0628\u0627\u062A \u062F\u0644" },
+  { surahId: 7, verseNumber: 23, theme: "\u0627\u0639\u062A\u0631\u0627\u0641 \u0648 \u0628\u0627\u0632\u06AF\u0634\u062A" },
+  { surahId: 21, verseNumber: 87, theme: "\u062F\u0639\u0627\u06CC \u06CC\u0648\u0646\u0633 \u062F\u0631 \u062A\u0627\u0631\u06CC\u06A9\u06CC\u200C\u0647\u0627" },
+  { surahId: 25, verseNumber: 74, theme: "\u062F\u0639\u0627 \u0628\u0631\u0627\u06CC \u062E\u0627\u0646\u0648\u0627\u062F\u0647" },
+  { surahId: 20, verseNumber: 114, theme: "\u062F\u0639\u0627 \u0628\u0631\u0627\u06CC \u0627\u0641\u0632\u0627\u06CC\u0634 \u0639\u0644\u0645" },
+  // صبر و شکر
+  { surahId: 2, verseNumber: 153, theme: "\u06CC\u0627\u0631\u06CC \u062C\u0633\u062A\u0646 \u0627\u0632 \u0635\u0628\u0631 \u0648 \u0646\u0645\u0627\u0632" },
+  { surahId: 39, verseNumber: 10, theme: "\u067E\u0627\u062F\u0627\u0634 \u0628\u06CC\u200C\u062D\u0633\u0627\u0628 \u0635\u0627\u0628\u0631\u0627\u0646" },
+  { surahId: 3, verseNumber: 200, theme: "\u0635\u0628\u0631\u060C \u0645\u0631\u0627\u0628\u0637\u0647 \u0648 \u062A\u0642\u0648\u0627" },
+  { surahId: 14, verseNumber: 7, theme: "\u0634\u06A9\u0631 \u0648 \u0627\u0641\u0632\u0627\u06CC\u0634 \u0646\u0639\u0645\u062A" },
+  { surahId: 2, verseNumber: 155, theme: "\u0622\u0632\u0645\u0648\u0646 \u0648 \u0628\u0634\u0627\u0631\u062A \u0628\u0647 \u0635\u0627\u0628\u0631\u0627\u0646" },
+  // احسان و اخلاق
+  { surahId: 55, verseNumber: 60, theme: "\u0642\u0627\u0639\u062F\u0647 \u0627\u062D\u0633\u0627\u0646 \u0648 \u067E\u0627\u062F\u0627\u0634 \u0646\u06CC\u06A9\u0648\u06A9\u0627\u0631\u0627\u0646" },
+  { surahId: 16, verseNumber: 90, theme: "\u0641\u0631\u0645\u0627\u0646 \u0628\u0647 \u0639\u062F\u0644 \u0648 \u0627\u062D\u0633\u0627\u0646" },
+  { surahId: 17, verseNumber: 23, theme: "\u0646\u06CC\u06A9\u06CC \u0628\u0647 \u067E\u062F\u0631 \u0648 \u0645\u0627\u062F\u0631" },
+  { surahId: 49, verseNumber: 13, theme: "\u06A9\u0631\u0627\u0645\u062A \u0628\u0647 \u062A\u0642\u0648\u0627\u0633\u062A" },
+  { surahId: 41, verseNumber: 34, theme: "\u067E\u0627\u0633\u062E \u0628\u062F\u06CC \u0628\u0627 \u0628\u0647\u062A\u0631\u06CC\u0646" },
+  { surahId: 3, verseNumber: 134, theme: "\u0641\u0631\u0648\u062E\u0648\u0631\u062F\u0646 \u062E\u0634\u0645 \u0648 \u06AF\u0630\u0634\u062A" },
+  { surahId: 24, verseNumber: 22, theme: "\u0628\u062E\u0634\u0634 \u0648 \u0686\u0634\u0645\u200C\u067E\u0648\u0634\u06CC" },
+  { surahId: 25, verseNumber: 63, theme: "\u0628\u0646\u062F\u06AF\u0627\u0646 \u0631\u062D\u0645\u0627\u0646\u061B \u062A\u0648\u0627\u0636\u0639 \u0648 \u0633\u0644\u0627\u0645" },
+  { surahId: 31, verseNumber: 18, theme: "\u0646\u0647\u06CC \u0627\u0632 \u062A\u06A9\u0628\u0631" },
+  { surahId: 2, verseNumber: 177, theme: "\u0646\u06CC\u06A9\u06CC \u0648\u0627\u0642\u0639\u06CC \u0686\u06CC\u0633\u062A" },
+  { surahId: 3, verseNumber: 92, theme: "\u0646\u06CC\u06A9\u06CC \u0628\u0627 \u0627\u0646\u0641\u0627\u0642 \u0627\u0632 \u062F\u0648\u0633\u062A\u200C\u062F\u0627\u0634\u062A\u0646\u06CC\u200C\u0647\u0627" },
+  { surahId: 2, verseNumber: 261, theme: "\u0628\u0631\u06A9\u062A \u0627\u0646\u0641\u0627\u0642" },
+  // عدالت
+  { surahId: 4, verseNumber: 135, theme: "\u0639\u062F\u0627\u0644\u062A \u062D\u062A\u06CC \u0639\u0644\u06CC\u0647 \u062E\u0648\u062F" },
+  { surahId: 5, verseNumber: 8, theme: "\u0639\u062F\u0627\u0644\u062A \u0628\u0627 \u062F\u0634\u0645\u0646" },
+  // علم و تفکر
+  { surahId: 96, verseNumber: 1, theme: "\u0622\u063A\u0627\u0632 \u0648\u062D\u06CC: \u0628\u062E\u0648\u0627\u0646" },
+  { surahId: 39, verseNumber: 9, theme: "\u0639\u0628\u0627\u062F\u062A \u0634\u0628\u0627\u0646\u0647 \u0648 \u0628\u0631\u0627\u0628\u0631 \u0646\u0628\u0648\u062F\u0646 \u062F\u0627\u0646\u0627 \u0648 \u0646\u0627\u062F\u0627\u0646" },
+  { surahId: 58, verseNumber: 11, theme: "\u0631\u0641\u0639\u062A \u0627\u0647\u0644 \u0639\u0644\u0645 \u0648 \u0627\u06CC\u0645\u0627\u0646" },
+  { surahId: 3, verseNumber: 190, theme: "\u0646\u0634\u0627\u0646\u0647\u200C\u0647\u0627 \u0628\u0631\u0627\u06CC \u0627\u0647\u0644 \u062A\u0641\u06A9\u0631" },
+  // نماز و بندگی
+  { surahId: 29, verseNumber: 45, theme: "\u0627\u062B\u0631 \u0646\u0645\u0627\u0632 \u062F\u0631 \u0628\u0627\u0632\u062F\u0627\u0634\u062A\u0646 \u0627\u0632 \u0632\u0634\u062A\u06CC" },
+  { surahId: 20, verseNumber: 14, theme: "\u0646\u0645\u0627\u0632 \u0628\u0631\u0627\u06CC \u06CC\u0627\u062F \u062E\u062F\u0627" },
+  { surahId: 23, verseNumber: 1, theme: "\u0631\u0633\u062A\u06AF\u0627\u0631\u06CC \u0645\u0624\u0645\u0646\u0627\u0646" },
+  // خانواده و مرگ و آخرت
+  { surahId: 30, verseNumber: 21, theme: "\u0633\u06A9\u0648\u0646 \u0648 \u0645\u0648\u062F\u062A \u062F\u0631 \u062E\u0627\u0646\u0648\u0627\u062F\u0647" },
+  { surahId: 3, verseNumber: 185, theme: "\u0686\u0634\u06CC\u062F\u0646 \u0645\u0631\u06AF \u0648 \u062D\u0642\u06CC\u0642\u062A \u062F\u0646\u06CC\u0627" },
+  { surahId: 99, verseNumber: 7, theme: "\u0630\u0631\u0647\u200C\u0627\u06CC \u0646\u06CC\u06A9\u06CC \u0631\u0627 \u0647\u0645 \u0645\u06CC\u200C\u0628\u06CC\u0646\u06CC" },
+  { surahId: 112, verseNumber: 1, theme: "\u0627\u062E\u0644\u0627\u0635: \u062E\u062F\u0627\u06CC \u06CC\u06AF\u0627\u0646\u0647" },
+  { surahId: 47, verseNumber: 7, theme: "\u06CC\u0627\u0631\u06CC \u062E\u062F\u0627 \u0648 \u062B\u0628\u0627\u062A \u0642\u062F\u0645" }
+];
+
+// src/services/memorization/similarQuiz.ts
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 >>> 0;
+    let t = a;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function shuffle(arr, rng) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// src/services/tadabbur/tadabburCore.ts
+var DAY_MS = 864e5;
+function dayNumber(dateKey) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / DAY_MS);
+}
+function dailyPoolIndex(dateKey, poolSize) {
+  if (poolSize <= 0) return 0;
+  const order = shuffle(
+    Array.from({ length: poolSize }, (_, i) => i),
+    mulberry32(128797451)
+  );
+  const n = dayNumber(dateKey);
+  return order[(n % poolSize + poolSize) % poolSize];
+}
+
+// server/dailyTafsirPush.ts
+var SUBSCRIPTIONS_INDEX = "quran-push:subscriptions";
+var SUBSCRIPTION_TTL_SECONDS = 90 * 24 * 60 * 60;
+function env3(name) {
+  return (process.env[name] || "").trim();
+}
+function isPushServerConfigured() {
+  return Boolean(
+    env3("UPSTASH_REDIS_REST_URL") && env3("UPSTASH_REDIS_REST_TOKEN") && env3("VAPID_PUBLIC_KEY") && env3("VAPID_PRIVATE_KEY") && env3("VAPID_SUBJECT")
+  );
+}
+function localDateKeyForTimeZone(date, timeZone) {
+  let tz = "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    tz = timeZone;
+  } catch {
+    tz = "UTC";
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value || "01";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+function buildDailyTafsirMessage(dateKey, origin = "") {
+  const index = dailyPoolIndex(dateKey, TADABBUR_POOL.length);
+  const item = TADABBUR_POOL[index];
+  const surah = ALL_SURAHS.find((s) => s.id === item.surahId);
+  const surahName = surah?.namePersian || `\u0633\u0648\u0631\u0647 ${item.surahId}`;
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  return {
+    title: "\u062A\u0641\u0633\u06CC\u0631 \u0622\u06CC\u0647\u0654 \u0627\u0645\u0631\u0648\u0632",
+    body: `\u0633\u0648\u0631\u0647\u0654 ${surahName}\u060C \u0622\u06CC\u0647\u0654 ${toPersianDigits(item.verseNumber)} \xB7 ${item.theme} \u2014 \u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u062A\u0641\u0633\u06CC\u0631 \u0644\u0645\u0633 \u06A9\u0646\u06CC\u062F.`,
+    url: `${cleanOrigin}/quran/${item.surahId}/${item.verseNumber}?action=daily-tafsir`,
+    icon: "/icon-192.png",
+    tag: `daily-tafsir-${dateKey}`
+  };
+}
+function subscriptionKey(endpoint) {
+  return `quran-push:sub:${createHash("sha256").update(endpoint).digest("hex")}`;
+}
+function validateSubscriptionInput(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  const s = r.subscription;
+  if (!s || typeof s !== "object") return null;
+  const endpoint = s.endpoint;
+  const keys = s.keys;
+  if (typeof endpoint !== "string" || !endpoint.startsWith("https://") || endpoint.length > 2048) return null;
+  if (!keys || typeof keys.p256dh !== "string" || typeof keys.auth !== "string") return null;
+  if (!keys.p256dh || !keys.auth || keys.p256dh.length > 256 || keys.auth.length > 256) return null;
+  const timeZone = typeof r.timeZone === "string" && r.timeZone.length <= 64 ? r.timeZone : "Asia/Tehran";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+  } catch {
+    return null;
+  }
+  return {
+    endpoint,
+    keys: { p256dh: keys.p256dh, auth: keys.auth },
+    timeZone,
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function upstashPipeline(commands) {
+  const url = env3("UPSTASH_REDIS_REST_URL");
+  const token = env3("UPSTASH_REDIS_REST_TOKEN");
+  if (!url || !token) throw new Error("Upstash Redis \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  const response = await fetch(`${url.replace(/\/+$/, "")}/pipeline`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(commands)
+  });
+  if (!response.ok) throw new Error(`Upstash error ${response.status}`);
+  const data = await response.json();
+  return Array.isArray(data) ? data : [];
+}
+async function savePushSubscription(sub) {
+  const key = subscriptionKey(sub.endpoint);
+  await upstashPipeline([
+    ["SET", key, JSON.stringify(sub), "EX", SUBSCRIPTION_TTL_SECONDS],
+    ["SADD", SUBSCRIPTIONS_INDEX, key]
+  ]);
+}
+async function removePushSubscription(endpoint) {
+  const key = subscriptionKey(endpoint);
+  await upstashPipeline([
+    ["DEL", key],
+    ["SREM", SUBSCRIPTIONS_INDEX, key]
+  ]);
+}
+async function getPushSubscriptions() {
+  const membersResult = await upstashPipeline([["SMEMBERS", SUBSCRIPTIONS_INDEX]]);
+  const keys = membersResult[0]?.result;
+  if (!Array.isArray(keys) || keys.length === 0) return [];
+  const out = [];
+  for (let i = 0; i < keys.length; i += 50) {
+    const chunk = keys.slice(i, i + 50).map(String);
+    const res = await upstashPipeline([["MGET", ...chunk]]);
+    const values = res[0]?.result;
+    if (!Array.isArray(values)) continue;
+    for (const value of values) {
+      if (typeof value !== "string") continue;
+      try {
+        const parsed = JSON.parse(value);
+        if (typeof parsed.endpoint === "string" && parsed.keys?.p256dh && parsed.keys?.auth) {
+          out.push(parsed);
+        }
+      } catch {
+      }
+    }
+  }
+  return out;
+}
+async function sendDailyTafsirPush(now = /* @__PURE__ */ new Date()) {
+  const result = { sent: 0, failed: 0, removed: 0, skipped: 0, dateKeys: [] };
+  if (!isPushServerConfigured()) return result;
+  const publicKey = env3("VAPID_PUBLIC_KEY");
+  const privateKey = env3("VAPID_PRIVATE_KEY");
+  const subject = env3("VAPID_SUBJECT");
+  webPush.setVapidDetails(subject, publicKey, privateKey);
+  const origin = (env3("PUBLIC_APP_URL") || `https://${env3("VERCEL_URL")}`).replace(/\/+$/, "");
+  if (!origin.startsWith("https://")) throw new Error("PUBLIC_APP_URL \u0628\u0631\u0627\u06CC \u0644\u06CC\u0646\u06A9 \u0627\u0639\u0644\u0627\u0646 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  const subscriptions = await getPushSubscriptions();
+  const dateKeys = /* @__PURE__ */ new Set();
+  await Promise.all(subscriptions.map(async (sub) => {
+    const dateKey = localDateKeyForTimeZone(now, sub.timeZone);
+    dateKeys.add(dateKey);
+    const payload = buildDailyTafsirMessage(dateKey, origin);
+    try {
+      await webPush.sendNotification(
+        { endpoint: sub.endpoint, keys: sub.keys },
+        JSON.stringify(payload),
+        { TTL: 24 * 60 * 60 }
+      );
+      result.sent += 1;
+      await savePushSubscription(sub).catch(() => {
+      });
+    } catch (error) {
+      const status = error?.statusCode;
+      if (status === 404 || status === 410) {
+        await removePushSubscription(sub.endpoint).catch(() => {
+        });
+        result.removed += 1;
+      } else {
+        result.failed += 1;
+      }
+    }
+  }));
+  result.dateKeys = Array.from(dateKeys).sort();
+  result.skipped = subscriptions.length - result.sent - result.failed - result.removed;
+  return result;
+}
+
 // server/security.ts
 var AUDIO_PROXY_LIMIT = 120;
 var audioProxyLimits = /* @__PURE__ */ new Map();
@@ -1805,6 +2076,54 @@ ${generated.content}`,
       return res.status(failure.status).json({ error: failure.message, code: failure.code, requestId });
     }
   });
+  app2.post("/api/push/subscribe", async (req, res) => {
+    const sub = validateSubscriptionInput(req.body);
+    if (!sub) return res.status(400).json({ error: "\u0627\u0634\u062A\u0631\u0627\u06A9 \u0627\u0639\u0644\u0627\u0646 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.", code: "invalid_subscription" });
+    if (!isPushServerConfigured()) {
+      return res.status(503).json({ error: "\u0633\u0631\u0648\u06CC\u0633 \u0627\u0639\u0644\u0627\u0646 \u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.", code: "push_unavailable" });
+    }
+    try {
+      await savePushSubscription(sub);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.warn("[push] subscribe failed", error);
+      return res.status(503).json({ error: "\u062B\u0628\u062A \u0627\u0639\u0644\u0627\u0646 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.", code: "push_unavailable" });
+    }
+  });
+  app2.post("/api/push/unsubscribe", async (req, res) => {
+    const endpoint = req.body?.endpoint;
+    if (typeof endpoint !== "string" || !endpoint.startsWith("https://") || endpoint.length > 2048) {
+      return res.status(400).json({ error: "\u0646\u0634\u0627\u0646\u06CC \u0627\u0634\u062A\u0631\u0627\u06A9 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.", code: "invalid_subscription" });
+    }
+    try {
+      await removePushSubscription(endpoint);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.warn("[push] unsubscribe failed", error);
+      return res.status(503).json({ error: "\u0644\u063A\u0648 \u0627\u0639\u0644\u0627\u0646 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.", code: "push_unavailable" });
+    }
+  });
+  const handleDailyTafsirCron = async (req, res) => {
+    const secret = getEnvKey("CRON_SECRET");
+    const auth = req.header("authorization") || "";
+    if (secret) {
+      const expected = Buffer.from(`Bearer ${secret}`);
+      const received = Buffer.from(auth);
+      const ok = expected.length === received.length && timingSafeEqual(expected, received);
+      if (!ok) return res.status(401).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u063A\u06CC\u0631\u0645\u062C\u0627\u0632.", code: "unauthorized" });
+    } else if (process.env.NODE_ENV === "production") {
+      return res.status(503).json({ error: "CRON_SECRET \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.", code: "cron_unavailable" });
+    }
+    try {
+      const result = await sendDailyTafsirPush();
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      console.error("[push] daily cron failed", error);
+      return res.status(500).json({ error: "\u0627\u0631\u0633\u0627\u0644 \u0627\u0639\u0644\u0627\u0646 \u0631\u0648\u0632\u0627\u0646\u0647 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.", code: "push_send_failed" });
+    }
+  };
+  app2.get("/api/cron/daily-tafsir", handleDailyTafsirCron);
+  app2.post("/api/cron/daily-tafsir", handleDailyTafsirCron);
   app2.all("/api/*", (req, res) => {
     res.status(404).json({
       error: `\u0645\u0633\u06CC\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F (${req.method} ${req.url}).`,

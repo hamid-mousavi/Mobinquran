@@ -64,6 +64,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultViewMode: 'verse-by-verse',
   wordByWordHighlightEnabled: true,
   lineHeight: 'relaxed',
+  keepScreenOnWhileReading: true,
 };
 
 export default function App() {
@@ -560,6 +561,17 @@ export default function App() {
         const vNum = match[2] ? parseInt(match[2], 10) : 1;
         if (sId >= 1 && sId <= 114) {
           handleNavigateToVerse(sId, vNum);
+          if (new URLSearchParams(window.location.search).get('action') === 'daily-tafsir') {
+            setShowSplash(false);
+            QuranService.getVerseBySurahAndNumber(sId, vNum)
+              .then((v) => {
+                if (v) {
+                  setSelectedVerseForDetail(v);
+                  setIsVerseDetailOpen(true);
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
     };

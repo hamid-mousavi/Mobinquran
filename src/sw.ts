@@ -99,4 +99,53 @@ registerRoute(
   })
 );
 
+// اعلان روزانهٔ تفسیر آیه (Web Push)
+interface DailyTafsirNotificationData {
+  title?: string;
+  body?: string;
+  url?: string;
+  icon?: string;
+  tag?: string;
+}
+
+self.addEventListener('push', (event) => {
+  let data: DailyTafsirNotificationData = {};
+  try {
+    data = event.data ? (event.data.json() as DailyTafsirNotificationData) : {};
+  } catch {
+    data = { body: event.data?.text() };
+  }
+  const title = data.title || 'تفسیر آیهٔ امروز';
+  const url = data.url || '/';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || 'برای خواندن تفسیر آیهٔ امروز لمس کنید.',
+      icon: data.icon || '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: data.tag || 'daily-tafsir',
+      data: { url },
+      dir: 'rtl',
+      lang: 'fa',
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl = (event.notification.data as { url?: string } | null)?.url || '/';
+  const target = new URL(rawUrl, self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client && 'navigate' in client) {
+          void client.navigate(target.href);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target.href);
+    }),
+  );
+});
+
 export {};

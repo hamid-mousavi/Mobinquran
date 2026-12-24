@@ -21,6 +21,7 @@ import {
 import { Qcf4DownloadSheet } from './Qcf4DownloadSheet';
 import { MushafFrame, MUSHAF_FRAME_W } from './MushafFrame';
 import { HizbBadge } from './HizbBadge';
+import { useScreenWakeLock } from '../hooks/useScreenWakeLock';
 
 interface MushafPageViewProps {
   initialPageNumber: number;
@@ -523,6 +524,8 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
   activePlayingWordRange = null,
   onPageChange,
 }) => {
+  useScreenWakeLock(settings.keepScreenOnWhileReading !== false);
+
   const [currentPage, setCurrentPage] = useState<number>(initialPageNumber || 1);
   const [selectedVerse, setSelectedVerse] = useState<Verse | null>(null);
   const [isJumpInputOpen, setIsJumpInputOpen] = useState(false);
